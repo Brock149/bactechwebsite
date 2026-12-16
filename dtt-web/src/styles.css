@@ -632,6 +632,176 @@ table.data tr:last-child td {
   margin-bottom: 1rem;
 }
 
+/* Clinical report (mirrors Expo dtt-admin order) */
+.report-header {
+  border: 1px solid var(--text);
+  border-radius: 8px;
+  padding: 1rem 1.1rem;
+  margin-bottom: 1.25rem;
+  background: var(--surface);
+}
+
+.report-title {
+  margin: 0 0 0.35rem;
+  font-size: 0.95rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.report-meta {
+  margin: 0.15rem 0;
+  font-size: 0.88rem;
+}
+
+.report-note {
+  margin: 0.55rem 0 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-style: italic;
+  line-height: 1.4;
+}
+
+.report-section {
+  margin-bottom: 1.75rem;
+}
+
+.report-section-title {
+  margin: 0 0 0.65rem;
+  padding-bottom: 0.3rem;
+  border-bottom: 1.5px solid var(--text);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.summary-stats .stat-card.highlight {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+
+.summary-stats .stat-card.highlight strong {
+  color: #047857;
+  font-size: 1.6rem;
+}
+
+.stat-card em {
+  display: block;
+  margin-top: 0.25rem;
+  font-style: normal;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.stat-card small {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.kv-block {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.35rem 0.9rem;
+  margin-top: 0.75rem;
+}
+
+.kv-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--surface-alt);
+  font-size: 0.9rem;
+}
+
+.kv-row:last-child {
+  border-bottom: none;
+}
+
+.kv-row span {
+  color: var(--muted);
+}
+
+.kv-row strong {
+  font-weight: 600;
+  text-align: right;
+}
+
+.table-note {
+  margin: 0 0 0.55rem;
+  font-size: 0.8rem;
+  color: var(--light);
+  font-style: italic;
+}
+
+.chart-empty {
+  margin: 0.5rem 0;
+  font-size: 0.85rem;
+  color: var(--light);
+  font-style: italic;
+}
+
+.line-chart {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.legend-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem 1rem;
+  align-items: center;
+  margin-bottom: 0.4rem;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.legend-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.card-tier-hint {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.55rem;
+}
+
+.card-tier-hint .tier {
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 0.2rem 0.55rem;
+  border-radius: 4px;
+}
+
+.card-tier-hint .tier.red {
+  color: #991b1b;
+  background: #fee2e2;
+}
+
+.card-tier-hint .tier.orange {
+  color: #92400e;
+  background: #fef3c7;
+}
+
+.card-tier-hint .tier.green {
+  color: #065f46;
+  background: #d1fae5;
+}
+
 @media (max-width: 720px) {
   .topbar {
     flex-direction: column;
