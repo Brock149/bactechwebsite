@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LineChart, type ChartPoint, type ChartSeries } from '../components/LineChart'
+import { exportReportPdf } from '../lib/reportPdf'
+import { learnerPlural, learnerSingular } from '../lib/roleLabels'
 import { formatSessionLogDuration } from '../lib/sessionDuration'
 import { useAdminStore, type CardAccuracyItem, type ClientProfile } from '../stores/adminStore'
 import { useAuthStore } from '../stores/authStore'
@@ -113,8 +115,12 @@ export function ReportsPage() {
 
   const [days, setDays] = useState(30)
   const [presetId, setPresetId] = useState<string | null>(null)
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState<string | null>(null)
   const chartHostRef = useRef<HTMLDivElement>(null)
   const [chartWidth, setChartWidth] = useState(640)
+  const learnerWord = learnerSingular(profile?.role, true)
+  const learnersWord = learnerPlural(profile?.role)
 
   useEffect(() => {
     if (profile?.id) void fetchClients(profile.id)
@@ -215,11 +221,36 @@ export function ReportsPage() {
   const bestCards = [...cardAccuracy].reverse().slice(0, 15)
   const sessionLog = [...sessionSeries].reverse()
 
+  const onExportPdf = async () => {
+    if (!client || !clientReport || clientReport.sessions === 0) return
+    setExporting(true)
+    setExportError(null)
+    const { error } = await exportReportPdf({
+      clientName: client.name,
+      learnerLabel: learnerWord,
+      programName: presetFilterReady ? programName : 'Everything',
+      days,
+      generatedAt: new Date().toLocaleString(),
+      report: clientReport,
+      series: sessionSeries,
+      arrayBreakdown,
+      messyBreakdown,
+      cards: cardAccuracy,
+    })
+    setExporting(false)
+    if (error) setExportError(error)
+  }
+
+  const generatedAtLabel = new Date().toLocaleString(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  })
+
   if (clients.length === 0) {
     return (
       <div className="empty card">
-        <h3>No clients yet</h3>
-        <p>Add a client first, then session reports will show here.</p>
+        <h3>No {learnersWord.toLowerCase()} yet</h3>
+        <p>Add a {learnerWord.toLowerCase()} first, then session reports will show here.</p>
       </div>
     )
   }
@@ -234,7 +265,7 @@ export function ReportsPage() {
 
       <div className="toolbar">
         <div className="field" style={{ marginBottom: 0, minWidth: 220 }}>
-          <label htmlFor="client">Client</label>
+          <label htmlFor="client">{learnerWord}</label>
           <select
             id="client"
             value={client?.id ?? ''}
@@ -307,16 +338,36 @@ export function ReportsPage() {
         <>
           <div className="report-header">
             <h2 className="report-title">Clinical data report</h2>
-            <p className="report-meta">Client: {client?.name ?? '—'}</p>
+            <p className="report-meta">
+              {learnerWord}: {client?.name ?? '—'}
+            </p>
             <p className="report-meta">
               Program: {presetFilterReady ? programName : 'Everything'}
             </p>
-            <p className="report-meta">Period: Last {days} days</p>
+            <p className="report-meta">
+              Period: Last {days} days · Generated: {generatedAtLabel}
+            </p>
             <p className="report-note">
               Accuracy definition (ABA DTT standard): correct on the first press only. A card is
               scored as incorrect if any retry was required, even if the correct match was
               eventually made.
             </p>
+            {report && report.sessions > 0 && (
+              <div className="export-row">
+                <button
+                  className="btn"
+                  type="button"
+                  disabled={exporting}
+                  onClick={() => void onExportPdf()}
+                >
+                  {exporting ? 'Preparing…' : 'Export this view'}
+                </button>
+                <span className="muted export-hint">
+                  Opens print preview — choose Save as PDF (same sections as mobile Admin).
+                </span>
+              </div>
+            )}
+            {exportError && <p className="error-text">{exportError}</p>}
           </div>
 
           {!report || report.sessions === 0 ? (

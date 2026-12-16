@@ -399,13 +399,14 @@ export const useAdminStore = create<AdminState>((set) => ({
   selectDataset: (dataset) => set({ selectedDataset: dataset, datasetCards: [] }),
 
   fetchDatasetCards: async (datasetId) => {
-    const { data } = await supabase
-      .from('cards')
-      .select('*')
-      .eq('dataset_id', datasetId)
-      .order('sort_order')
-
-    set({ datasetCards: (data ?? []) as Card[] })
+    const { data, error } = await supabase.rpc('get_dataset_cards', {
+      p_dataset_id: datasetId,
+    })
+    if (error) {
+      set({ datasetCards: [] })
+      return
+    }
+    set({ datasetCards: (Array.isArray(data) ? data : []) as Card[] })
   },
 
   createClient: async (name, handlerProfileId) => {

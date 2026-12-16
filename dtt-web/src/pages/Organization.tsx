@@ -1,7 +1,25 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { orgShareHint, roleBadgeLabel } from '../lib/roleLabels'
 import { supabase } from '../lib/supabase'
 import { useAdminStore } from '../stores/adminStore'
 import { useAuthStore } from '../stores/authStore'
+
+interface OrgMember {
+  id: string
+  name: string
+  role: string
+  user_id: string
+}
+
+const INVITE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+
+function randomInviteCode(length = 6): string {
+  let code = ''
+  for (let i = 0; i < length; i++) {
+    code += INVITE_CHARS[Math.floor(Math.random() * INVITE_CHARS.length)]
+  }
+  return code
+}
 
 export function OrganizationPage() {
   const { profile, fetchProfile, user, signOut } = useAuthStore()
@@ -10,12 +28,48 @@ export function OrganizationPage() {
   const [joiningCode, setJoiningCode] = useState('')
   const [creating, setCreating] = useState(false)
   const [joining, setJoining] = useState(false)
+  const [renaming, setRenaming] = useState(false)
+  const [renameValue, setRenameValue] = useState('')
+  const [savingRename, setSavingRename] = useState(false)
+  const [regenerating, setRegenerating] = useState(false)
+  const [members, setMembers] = useState<OrgMember[]>([])
+  const [loadingMembers, setLoadingMembers] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+
+  const isOwner = !!(clinic && user && clinic.owner_id === user.id)
+  const ownerMember = members.find((m) => m.user_id === clinic?.owner_id)
+  const ownerLabel = isOwner
+    ? 'You (this account)'
+    : (ownerMember?.name ?? 'Another account owns this org')
+
+  const loadMembers = useCallback(async (clinicId: string) => {
+    setLoadingMembers(true)
+    const { data, error: membersError } = await supabase
+      .from('profiles')
+      .select('id, name, role, user_id')
+      .eq('clinic_id', clinicId)
+      .order('name')
+    if (membersError) {
+      setMembers([])
+    } else {
+      setMembers((data ?? []) as OrgMember[])
+    }
+    setLoadingMembers(false)
+  }, [])
 
   useEffect(() => {
     if (profile?.clinic_id) void fetchClinic(profile.clinic_id)
   }, [profile?.clinic_id, fetchClinic])
+
+  useEffect(() => {
+    if (clinic?.id) {
+      setRenameValue(clinic.name)
+      void loadMembers(clinic.id)
+    } else {
+      setMembers([])
+    }
+  }, [clinic?.id, clinic?.name, loadMembers])
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault()
@@ -36,7 +90,7 @@ export function OrganizationPage() {
     void fetchClinic(data.id)
     setClinicName('')
     setCreating(false)
-    setMessage('Organization created.')
+    setMessage('Organization created. You are the owner.')
   }
 
   const handleJoin = async (e: FormEvent) => {
@@ -61,9 +115,67 @@ export function OrganizationPage() {
     setMessage(`Joined ${foundClinic.name}.`)
   }
 
+  const handleRename = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!clinic || !isOwner || !renameValue.trim()) return
+    setSavingRename(true)
+    setError(null)
+    setMessage(null)
+    const { error: updateError } = await supabase
+      .from('clinics')
+      .update({ name: renameValue.trim() })
+      .eq('id', clinic.id)
+    setSavingRename(false)
+    if (updateError) {
+      setError(updateError.message)
+      return
+    }
+    setRenaming(false)
+    void fetchClinic(clinic.id)
+    setMessage('Organization renamed.')
+  }
+
+  const handleRegenerateCode = async () => {
+    if (!clinic || !isOwner) return
+    if (
+      !window.confirm(
+        'Generate a new invite code? The old code will stop working immediately.',
+      )
+    ) {
+      return
+    }
+    setRegenerating(true)
+    setError(null)
+    setMessage(null)
+    const nextCode = randomInviteCode()
+    const { error: updateError } = await supabase
+      .from('clinics')
+      .update({ code: nextCode })
+      .eq('id', clinic.id)
+    setRegenerating(false)
+    if (updateError) {
+      setError(updateError.message)
+      return
+    }
+    void fetchClinic(clinic.id)
+    setMessage(`Invite code updated to ${nextCode}.`)
+  }
+
   const handleLeave = async () => {
     if (!profile?.id) return
-    if (!window.confirm('Leave organization? You will lose access to shared datasets and client data.')) {
+    if (isOwner) {
+      if (
+        !window.confirm(
+          'You own this organization. Leaving removes your profile from the org, but ownership stays on this account until you transfer it (not supported in-app yet). Members who already joined keep access. Continue?',
+        )
+      ) {
+        return
+      }
+    } else if (
+      !window.confirm(
+        'Leave organization? You will lose access to shared datasets and client data.',
+      )
+    ) {
       return
     }
     await supabase.from('profiles').update({ clinic_id: null }).eq('id', profile.id)
@@ -71,10 +183,13 @@ export function OrganizationPage() {
     setMessage('Left organization.')
   }
 
+  const adminMembers = members.filter((m) => m.role === 'therapist' || m.role === 'parent')
+  const patientMembers = members.filter((m) => m.role === 'patient')
+
   return (
     <div>
       <h1 className="page-title">Organization</h1>
-      <p className="page-hint">Your account and clinic settings.</p>
+      <p className="page-hint">Your account, ownership, invite code, and members.</p>
 
       {error && <p className="error-text">{error}</p>}
       {message && <p className="muted">{message}</p>}
@@ -89,9 +204,7 @@ export function OrganizationPage() {
         <p>
           <span className="muted">Role</span>
           <br />
-          <span className="badge">
-            {profile?.role === 'therapist' ? 'Therapist / BCBA' : 'Parent / Guardian'}
-          </span>
+          <span className="badge">{roleBadgeLabel(profile?.role)}</span>
         </p>
         <p>
           <span className="muted">Email</span>
@@ -101,33 +214,158 @@ export function OrganizationPage() {
       </div>
 
       {clinic ? (
-        <div className="card" style={{ marginBottom: '1rem' }}>
-          <h2 style={{ marginTop: 0, fontSize: '1.05rem' }}>Organization</h2>
-          <p>
-            <span className="muted">Name</span>
-            <br />
-            <strong>{clinic.name}</strong>
-          </p>
-          <p>
-            <span className="muted">Invite code</span>
-            <br />
-            <strong style={{ letterSpacing: '0.08em' }}>{clinic.code}</strong>
-          </p>
-          <p className="muted">
-            Share this code with parents or colleagues so they can join and you can see shared
-            client data.
-          </p>
-          <button className="btn danger" type="button" onClick={() => void handleLeave()}>
-            Leave Organization
-          </button>
-        </div>
+        <>
+          <div className="card" style={{ marginBottom: '1rem' }}>
+            <div className="toolbar" style={{ marginBottom: '0.75rem' }}>
+              <h2 style={{ margin: 0, fontSize: '1.05rem' }}>Organization</h2>
+              <span className={`badge ${isOwner ? 'badge-owner' : ''}`}>
+                {isOwner ? 'Owner' : 'Member'}
+              </span>
+            </div>
+
+            <p>
+              <span className="muted">Ownership</span>
+              <br />
+              <strong>{ownerLabel}</strong>
+            </p>
+            <p className="muted" style={{ marginTop: '-0.35rem' }}>
+              Only the owner can rename the org or change the invite code. Ownership is the
+              account that created the clinic (not transferable in-app yet).
+            </p>
+
+            {renaming && isOwner ? (
+              <form onSubmit={(e) => void handleRename(e)} className="inline-form">
+                <div className="field">
+                  <label htmlFor="rename-org">Name</label>
+                  <input
+                    id="rename-org"
+                    value={renameValue}
+                    onChange={(e) => setRenameValue(e.target.value)}
+                    autoFocus
+                  />
+                </div>
+                <div className="modal-actions" style={{ justifyContent: 'flex-start' }}>
+                  <button
+                    className="btn secondary"
+                    type="button"
+                    onClick={() => {
+                      setRenaming(false)
+                      setRenameValue(clinic.name)
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    className="btn"
+                    type="submit"
+                    disabled={savingRename || !renameValue.trim()}
+                  >
+                    {savingRename ? 'Saving…' : 'Save name'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <p>
+                <span className="muted">Name</span>
+                <br />
+                <strong>{clinic.name}</strong>
+                {isOwner && (
+                  <>
+                    {' '}
+                    <button
+                      className="btn-link"
+                      type="button"
+                      onClick={() => setRenaming(true)}
+                    >
+                      Rename
+                    </button>
+                  </>
+                )}
+              </p>
+            )}
+
+            <p>
+              <span className="muted">Invite code</span>
+              <br />
+              <strong className="invite-code">{clinic.code}</strong>
+            </p>
+            <p className="muted">{orgShareHint(profile?.role)}</p>
+            {isOwner && (
+              <button
+                className="btn secondary"
+                type="button"
+                disabled={regenerating}
+                onClick={() => void handleRegenerateCode()}
+                style={{ marginBottom: '0.75rem' }}
+              >
+                {regenerating ? 'Updating…' : 'Regenerate invite code'}
+              </button>
+            )}
+
+            <div>
+              <button className="btn danger" type="button" onClick={() => void handleLeave()}>
+                Leave Organization
+              </button>
+            </div>
+          </div>
+
+          <div className="card" style={{ marginBottom: '1rem' }}>
+            <h2 style={{ marginTop: 0, fontSize: '1.05rem' }}>
+              Members{' '}
+              <span className="muted" style={{ fontWeight: 500 }}>
+                ({members.length}
+                {loadingMembers ? '…' : ''})
+              </span>
+            </h2>
+            {loadingMembers && members.length === 0 ? (
+              <p className="muted">Loading members…</p>
+            ) : members.length === 0 ? (
+              <p className="muted">No profiles linked to this organization yet.</p>
+            ) : (
+              <>
+                {adminMembers.length > 0 && (
+                  <div className="member-block">
+                    <h3 className="member-heading">Admins &amp; parents</h3>
+                    <ul className="member-list">
+                      {adminMembers.map((m) => (
+                        <li key={m.id}>
+                          <strong>{m.name}</strong>
+                          <span className="muted">
+                            {roleBadgeLabel(m.role)}
+                            {m.user_id === clinic.owner_id ? ' · Owner' : ''}
+                            {m.id === profile?.id ? ' · You' : ''}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {patientMembers.length > 0 && (
+                  <div className="member-block">
+                    <h3 className="member-heading">
+                      Linked learners ({patientMembers.length})
+                    </h3>
+                    <ul className="member-list">
+                      {patientMembers.map((m) => (
+                        <li key={m.id}>
+                          <strong>{m.name}</strong>
+                          <span className="muted">Learner profile</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </>
       ) : (
         <>
           <form className="card" style={{ marginBottom: '1rem' }} onSubmit={handleCreate}>
             <h2 style={{ marginTop: 0, fontSize: '1.05rem' }}>Create organization</h2>
             <p className="muted">
               Clinics and schools can create an org to share datasets and view client data across
-              handlers.
+              handlers. The creator becomes the owner.
             </p>
             <div className="field">
               <label htmlFor="org-name">Organization name</label>

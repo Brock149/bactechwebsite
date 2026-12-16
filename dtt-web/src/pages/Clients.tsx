@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { learnerPlural, learnerSingular, learnersPageHint } from '../lib/roleLabels'
 import { useAdminStore } from '../stores/adminStore'
 import { useAuthStore } from '../stores/authStore'
 
@@ -12,6 +13,10 @@ export function ClientsPage() {
   const [newName, setNewName] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const plural = learnerPlural(profile?.role)
+  const singular = learnerSingular(profile?.role, true)
+  const singularLower = learnerSingular(profile?.role, false)
 
   const load = useCallback(() => {
     if (profile?.id) void fetchClients(profile.id)
@@ -49,18 +54,18 @@ export function ClientsPage() {
     <div>
       <div className="toolbar">
         <div>
-          <h1 className="page-title">Clients</h1>
-          <p className="page-hint">Kids and patients you manage. Tap one to edit presets and settings.</p>
+          <h1 className="page-title">{plural}</h1>
+          <p className="page-hint">{learnersPageHint(profile?.role)}</p>
         </div>
         <button className="btn" type="button" onClick={() => setModalOpen(true)}>
-          + Add Client
+          + Add {singular}
         </button>
       </div>
 
       <div className="summary-bar">
         <div className="summary-item">
           <strong>{clients.length}</strong>
-          <span>Clients</span>
+          <span>{plural}</span>
         </div>
         <div className="summary-item">
           <strong>—</strong>
@@ -78,23 +83,27 @@ export function ClientsPage() {
           style={{ marginBottom: '1rem' }}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search clients"
+          placeholder={`Search ${plural.toLowerCase()}`}
         />
       )}
 
       {loadingClients && clients.length === 0 ? (
-        <p className="muted">Loading clients…</p>
+        <p className="muted">Loading {plural.toLowerCase()}…</p>
       ) : filtered.length === 0 ? (
         <div className="empty card">
-          <h3>{query.trim() ? 'No matching clients' : 'No clients yet'}</h3>
+          <h3>
+            {query.trim()
+              ? `No matching ${plural.toLowerCase()}`
+              : `No ${plural.toLowerCase()} yet`}
+          </h3>
           <p>
             {query.trim()
               ? `Nothing matches “${query.trim()}”.`
-              : 'Add your first client. Each one gets a profile, session history, and game settings.'}
+              : `Add your first ${singularLower}. Each one gets a profile, session history, and game settings.`}
           </p>
           {!query.trim() && (
             <button className="btn" type="button" onClick={() => setModalOpen(true)}>
-              + Add Your First Client
+              + Add Your First {singular}
             </button>
           )}
         </div>
@@ -124,12 +133,8 @@ export function ClientsPage() {
 
       {modalOpen && (
         <div className="modal-backdrop" role="presentation" onClick={() => setModalOpen(false)}>
-          <form
-            className="modal"
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={onAdd}
-          >
-            <h2>Add client</h2>
+          <form className="modal" onClick={(e) => e.stopPropagation()} onSubmit={onAdd}>
+            <h2>Add {singularLower}</h2>
             <div className="field">
               <label htmlFor="client-name">Name</label>
               <input
@@ -137,7 +142,7 @@ export function ClientsPage() {
                 className="text-input"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="Child or client name"
+                placeholder={profile?.role === 'parent' ? 'Child name' : 'Client name'}
                 autoFocus
               />
             </div>

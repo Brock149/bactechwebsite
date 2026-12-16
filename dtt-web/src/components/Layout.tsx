@@ -1,15 +1,17 @@
 import { NavLink, Outlet } from 'react-router-dom'
+import { learnerPlural } from '../lib/roleLabels'
 import { useAuthStore } from '../stores/authStore'
-
-const tabs = [
-  { to: '/clients', label: 'Clients' },
-  { to: '/reports', label: 'Reports' },
-  { to: '/datasets', label: 'Datasets' },
-  { to: '/organization', label: 'Org' },
-]
 
 export function Layout() {
   const profile = useAuthStore((s) => s.profile)
+  const learnersTab = learnerPlural(profile?.role)
+
+  const tabs = [
+    { to: '/clients', label: learnersTab },
+    { to: '/reports', label: 'Reports' },
+    { to: '/datasets', label: 'Datasets' },
+    { to: '/organization', label: 'Org' },
+  ]
 
   return (
     <div className="app-shell">
@@ -18,7 +20,10 @@ export function Layout() {
           <div className="brand-mark">DTT</div>
           <div>
             <div className="brand-title">DTT Admin</div>
-            <div className="brand-sub">{profile?.name ?? 'Clinic admin'}</div>
+            <div className="brand-sub">
+              {profile?.name ??
+                (profile?.role === 'parent' ? 'Home admin' : 'Clinic admin')}
+            </div>
           </div>
         </div>
         <nav className="nav-tabs" aria-label="Admin sections">

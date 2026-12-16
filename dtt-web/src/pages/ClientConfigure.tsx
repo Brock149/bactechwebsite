@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { learnerPlural, learnerSingular } from '../lib/roleLabels'
 import {
   DEFAULT_CLIENT_SETTINGS,
   type ClientSettings,
@@ -344,9 +345,11 @@ export function ClientConfigurePage() {
   return (
     <div>
       <p>
-        <Link to="/clients">← Clients</Link>
+        <Link to="/clients">← {learnerPlural(profile?.role)}</Link>
       </p>
-      <h1 className="page-title">{client?.name ?? 'Client presets'}</h1>
+      <h1 className="page-title">
+        {client?.name ?? `${learnerSingular(profile?.role, true)} presets`}
+      </h1>
       <p className="page-hint">
         {isParent
           ? 'Home presets are the program you run at home. Clinic presets come from the organization. Play uses the one marked Active.'

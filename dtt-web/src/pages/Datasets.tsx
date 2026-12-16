@@ -1,8 +1,46 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAdminStore, type Dataset } from '../stores/adminStore'
 import { useAuthStore } from '../stores/authStore'
+
+interface CardItem {
+  id: string
+  dataset_id: string
+  label: string
+  image_path: string | null
+  emoji: string | null
+  sort_order?: number
+  public_url?: string
+}
+
+function cardPublicUrl(imagePath: string | null | undefined): string | undefined {
+  if (!imagePath) return undefined
+  return supabase.storage.from('card-images').getPublicUrl(imagePath).data.publicUrl
+}
+
+/** Center-crop to square JPEG (~400px), matching Expo image prep. */
+async function prepareCardImage(file: File): Promise<Blob> {
+  const bitmap = await createImageBitmap(file)
+  const side = Math.min(bitmap.width, bitmap.height)
+  const sx = Math.floor((bitmap.width - side) / 2)
+  const sy = Math.floor((bitmap.height - side) / 2)
+  const canvas = document.createElement('canvas')
+  const out = 400
+  canvas.width = out
+  canvas.height = out
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('Canvas unavailable')
+  ctx.drawImage(bitmap, sx, sy, side, side, 0, 0, out, out)
+  bitmap.close()
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error('Could not encode image'))),
+      'image/jpeg',
+      0.6,
+    )
+  })
+}
 
 export function DatasetsPage() {
   const navigate = useNavigate()
@@ -121,58 +159,194 @@ export function DatasetsPage() {
 
 export function DatasetDetailPage() {
   const { id = '' } = useParams()
-  const { datasets, datasetCards, fetchDatasetCards, selectDataset, fetchDatasets } = useAdminStore()
+  const fileRef = useRef<HTMLInputElement>(null)
+  const { datasets, selectDataset, fetchDatasets } = useAdminStore()
   const profile = useAuthStore((s) => s.profile)
   const dataset = datasets.find((d) => d.id === id)
+
+  const [cards, setCards] = useState<CardItem[]>([])
+  const [loading, setLoading] = useState(true)
+  const [uploading, setUploading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     if (profile?.id && datasets.length === 0) void fetchDatasets(profile.id, profile.clinic_id)
   }, [profile?.id, profile?.clinic_id, datasets.length, fetchDatasets])
 
   useEffect(() => {
-    if (!id) return
     if (dataset) selectDataset(dataset)
-    void fetchDatasetCards(id)
-  }, [id, dataset, selectDataset, fetchDatasetCards])
+  }, [dataset, selectDataset])
+
+  const loadCards = useCallback(async () => {
+    if (!id) return
+    setLoading(true)
+    setError(null)
+    try {
+      const { data, error: cardsError } = await supabase.rpc('get_dataset_cards', {
+        p_dataset_id: id,
+      })
+      if (cardsError) throw cardsError
+      const list = (Array.isArray(data) ? data : []) as CardItem[]
+      setCards(
+        list.map((card) => ({
+          ...card,
+          public_url: cardPublicUrl(card.image_path),
+        })),
+      )
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      setCards([])
+    } finally {
+      setLoading(false)
+    }
+  }, [id])
+
+  useEffect(() => {
+    void loadCards()
+  }, [loadCards])
+
+  const pickAndUpload = async (file: File | null) => {
+    if (!file || !id || dataset?.is_builtin) return
+    setUploading(true)
+    setError(null)
+    try {
+      const blob = await prepareCardImage(file)
+      const { data: cardData, error: cardError } = await supabase.rpc('create_card', {
+        p_dataset_id: id,
+        p_label: '',
+        p_sort_order: cards.length,
+      })
+      if (cardError) throw new Error(cardError.message)
+      const card = cardData as CardItem
+      const storagePath = `${card.id}.jpg`
+      const { error: uploadError } = await supabase.storage
+        .from('card-images')
+        .upload(storagePath, blob, { contentType: 'image/jpeg', upsert: true })
+      if (uploadError) throw new Error(uploadError.message)
+      await supabase.rpc('update_card_image', { p_id: card.id, p_image_path: storagePath })
+      setCards((prev) => [
+        ...prev,
+        {
+          ...card,
+          image_path: storagePath,
+          public_url: cardPublicUrl(storagePath),
+        },
+      ])
+      if (profile?.id) void fetchDatasets(profile.id, profile.clinic_id)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setUploading(false)
+      if (fileRef.current) fileRef.current.value = ''
+    }
+  }
+
+  const updateLabel = async (cardId: string, label: string) => {
+    setCards((prev) => prev.map((c) => (c.id === cardId ? { ...c, label } : c)))
+    try {
+      await supabase.rpc('update_card_label', { p_id: cardId, p_label: label })
+    } catch {
+      /* non-fatal */
+    }
+  }
+
+  const deleteCard = async (card: CardItem) => {
+    if (!window.confirm(`Remove "${card.label || 'this card'}" from the dataset?`)) return
+    setCards((prev) => prev.filter((c) => c.id !== card.id))
+    try {
+      if (card.image_path) {
+        await supabase.storage.from('card-images').remove([card.image_path])
+      }
+      await supabase.rpc('delete_card', { p_id: card.id })
+      if (profile?.id) void fetchDatasets(profile.id, profile.clinic_id)
+    } catch {
+      void loadCards()
+    }
+  }
+
+  const readOnly = !!dataset?.is_builtin
 
   return (
     <div>
       <p>
         <Link to="/datasets">← Datasets</Link>
       </p>
-      <h1 className="page-title">{dataset?.name ?? 'Dataset'}</h1>
-      <p className="page-hint">
-        {dataset?.is_builtin
-          ? 'Built-in dataset (read-only on web for now).'
-          : 'Cards in this set. Adding/editing images is still TODO on web — use the mobile admin for card media.'}
-      </p>
-
-      {datasetCards.length === 0 ? (
-        <div className="empty card">
-          <p>No cards loaded yet.</p>
+      <div className="toolbar">
+        <div>
+          <h1 className="page-title">{dataset?.name ?? 'Dataset'}</h1>
+          <p className="page-hint">
+            {readOnly
+              ? 'Built-in dataset (read-only).'
+              : 'Tap a label to edit · use Delete on a card to remove it.'}
+          </p>
         </div>
+        <span className="muted">
+          {cards.length} card{cards.length !== 1 ? 's' : ''}
+        </span>
+      </div>
+
+      {error && <p className="error-text">{error}</p>}
+
+      {loading ? (
+        <p className="muted">Loading cards…</p>
       ) : (
-        <div className="table-wrap">
-          <table className="data">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Label</th>
-                <th>Emoji</th>
-              </tr>
-            </thead>
-            <tbody>
-              {datasetCards.map((card) => (
-                <tr key={card.id}>
-                  <td>{card.sort_order}</td>
-                  <td>{card.label}</td>
-                  <td>{card.emoji ?? '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="card-grid">
+          {cards.map((card) => (
+            <div key={card.id} className="dataset-card">
+              <div className="dataset-card-image">
+                {card.public_url ? (
+                  <img src={card.public_url} alt={card.label || 'Card'} />
+                ) : (
+                  <div className="dataset-card-placeholder">No photo</div>
+                )}
+              </div>
+              {readOnly ? (
+                <div className="dataset-card-label-ro">{card.label || '—'}</div>
+              ) : (
+                <>
+                  <input
+                    className="dataset-card-label"
+                    value={card.label}
+                    onChange={(e) =>
+                      setCards((prev) =>
+                        prev.map((c) => (c.id === card.id ? { ...c, label: e.target.value } : c)),
+                      )
+                    }
+                    onBlur={() => void updateLabel(card.id, card.label)}
+                    placeholder="Label"
+                  />
+                  <button
+                    className="btn-link danger-link"
+                    type="button"
+                    onClick={() => void deleteCard(card)}
+                  >
+                    Delete
+                  </button>
+                </>
+              )}
+            </div>
+          ))}
+
+          {!readOnly && (
+            <button
+              type="button"
+              className="dataset-card-add"
+              disabled={uploading}
+              onClick={() => fileRef.current?.click()}
+            >
+              {uploading ? 'Uploading…' : '+ Add photo'}
+            </button>
+          )}
         </div>
       )}
+
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={(e) => void pickAndUpload(e.target.files?.[0] ?? null)}
+      />
     </div>
   )
 }

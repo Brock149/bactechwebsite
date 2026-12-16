@@ -43,7 +43,7 @@ export function SetupProfilePage() {
           <div className="role-grid">
             {(
               [
-                ['parent', 'Parent / Guardian', 'Manage your children at home'],
+                ['parent', 'Parent / Guardian', 'Manage your kids at home'],
                 ['therapist', 'Therapist / BCBA', 'Manage clients at a clinic or school'],
               ] as const
             ).map(([value, title, desc]) => (
