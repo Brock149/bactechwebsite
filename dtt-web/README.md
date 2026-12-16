@@ -29,13 +29,15 @@ Use the **same** values as the Expo DTT Admin `.env`:
 
 ## Build / deploy
 
+The BacTech site is static on Vercel. After changing the admin app, rebuild and commit the output under `/dtt`:
+
 ```bash
 cd dtt-web
 npm install
 npm run build   # writes static files to ../dtt
 ```
 
-Root `vercel.json` runs that build on deploy and rewrites `/dtt` (and `/DTT`) to the SPA.
+Root `vercel.json` only rewrites `/dtt` and `/DTT` to the SPA (no remote build step — keeps the marketing site deploy simple).
 
 ## What’s in Phase 1
 

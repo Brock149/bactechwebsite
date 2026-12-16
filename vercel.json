@@ -1,5 +1,4 @@
 {
-  "buildCommand": "cd dtt-web && npm ci && npm run build",
   "rewrites": [
     { "source": "/DTT", "destination": "/dtt/index.html" },
     { "source": "/DTT/(.*)", "destination": "/dtt/index.html" },
