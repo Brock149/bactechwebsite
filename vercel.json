@@ -1,0 +1,9 @@
+{
+  "outputDirectory": ".",
+  "rewrites": [
+    { "source": "/DTT", "destination": "/dtt/index.html" },
+    { "source": "/DTT/(.*)", "destination": "/dtt/index.html" },
+    { "source": "/dtt", "destination": "/dtt/index.html" },
+    { "source": "/dtt/(.*)", "destination": "/dtt/index.html" }
+  ]
+}
