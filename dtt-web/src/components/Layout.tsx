@@ -16,27 +16,31 @@ export function Layout() {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <div className="brand">
-          <div className="brand-mark">DTT</div>
-          <div>
-            <div className="brand-title">DTT Admin</div>
-            <div className="brand-sub">
-              {profile?.name ??
-                (profile?.role === 'parent' ? 'Home admin' : 'Clinic admin')}
+        <div className="topbar-inner">
+          <div className="brand">
+            <div className="brand-mark" aria-hidden="true">
+              DTT
+            </div>
+            <div className="brand-text">
+              <div className="brand-title">DTT Admin</div>
+              <div className="brand-sub">
+                {profile?.name ??
+                  (profile?.role === 'parent' ? 'Home admin' : 'Clinic admin')}
+              </div>
             </div>
           </div>
+          <nav className="nav-tabs" aria-label="Admin sections">
+            {tabs.map((tab) => (
+              <NavLink
+                key={tab.to}
+                to={tab.to}
+                className={({ isActive }) => (isActive ? 'active' : undefined)}
+              >
+                {tab.label}
+              </NavLink>
+            ))}
+          </nav>
         </div>
-        <nav className="nav-tabs" aria-label="Admin sections">
-          {tabs.map((tab) => (
-            <NavLink
-              key={tab.to}
-              to={tab.to}
-              className={({ isActive }) => (isActive ? 'active' : undefined)}
-            >
-              {tab.label}
-            </NavLink>
-          ))}
-        </nav>
       </header>
       <main className="main">
         <Outlet />
