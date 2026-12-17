@@ -773,33 +773,15 @@ table.data tr:last-child td {
   flex-shrink: 0;
 }
 
-.card-tier-hint {
+.show-more-row {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
-  margin-bottom: 0.55rem;
+  margin-top: 0.65rem;
 }
 
-.card-tier-hint .tier {
-  font-size: 0.75rem;
-  font-weight: 700;
-  padding: 0.2rem 0.55rem;
-  border-radius: 4px;
-}
-
-.card-tier-hint .tier.red {
-  color: #991b1b;
-  background: #fee2e2;
-}
-
-.card-tier-hint .tier.orange {
-  color: #92400e;
-  background: #fef3c7;
-}
-
-.card-tier-hint .tier.green {
-  color: #065f46;
-  background: #d1fae5;
+.array-size-filter {
+  margin-bottom: 0.75rem;
 }
 
 .export-row {

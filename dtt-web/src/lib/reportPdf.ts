@@ -6,6 +6,14 @@ import type {
   SessionSeriesItem,
 } from '../stores/adminStore'
 
+export interface AttemptRecovery {
+  firstTryMisses: number
+  secondCorrect: number
+  thirdCorrect: number
+  secondPct: number | null
+  thirdPct: number | null
+}
+
 function esc(value: string | number | null | undefined): string {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -30,6 +38,7 @@ export interface ReportPdfInput {
   arrayBreakdown: ArraySizeBreakdown[]
   messyBreakdown: MessyBreakdown[]
   cards: CardAccuracyItem[]
+  recovery?: AttemptRecovery | null
 }
 
 /** Same HTML shape as Expo `utils/reportPdf.ts`, with print-ready polish for web. */
@@ -132,15 +141,20 @@ export function buildReportHtml(input: ReportPdfInput): string {
     <p><strong>Period:</strong> Last ${esc(input.days)} days</p>
     <p><strong>Generated:</strong> ${esc(input.generatedAt)}</p>
   </div>
-  <p class="note">Accuracy is first-try correct divided by finished cards. A wrong press is counted beside that, not inside the percentage. Each array size stays in its own row.</p>
+  <p class="note">Accuracy is first-try correct divided by finished cards. Summary excludes messy and shuffle sessions. Second/third attempt correct are % of first-try misses.</p>
 
   <h2>1. Summary</h2>
   <table>
     <tr><td>Sessions</td><td>${esc(r.sessions)}</td></tr>
     <tr><td>Cards played</td><td>${esc(r.totalCardsPlayed)}</td></tr>
     <tr><td>First-try correct</td><td>${esc(r.correctFirstTry)} (${esc(r.accuracy)}%)</td></tr>
-    <tr><td>Trials that needed a retry</td><td>${esc(r.incorrectTrials)} (${esc(r.errorRate)}%)</td></tr>
-    <tr><td>Wrong presses</td><td>${esc(r.totalIncorrectPresses)}</td></tr>
+    <tr><td>Incorrect trials</td><td>${esc(r.incorrectTrials)} (${esc(r.errorRate)}%)</td></tr>
+    ${
+      input.recovery && input.recovery.firstTryMisses > 0
+        ? `<tr><td>Second attempt correct</td><td>${esc(input.recovery.secondCorrect)} (${esc(input.recovery.secondPct ?? 0)}% of first-try misses)</td></tr>
+    <tr><td>Third attempt correct</td><td>${esc(input.recovery.thirdCorrect)} (${esc(input.recovery.thirdPct ?? 0)}% of first-try misses)</td></tr>`
+        : ''
+    }
     <tr><td>Best streak</td><td>${esc(r.bestStreak)}</td></tr>
     <tr><td>Average correct response</td><td>${esc(ms(r.avgCorrectResponseMs))}</td></tr>
     <tr><td>Average incorrect response</td><td>${esc(ms(r.avgIncorrectResponseMs))}</td></tr>
@@ -148,13 +162,13 @@ export function buildReportHtml(input: ReportPdfInput): string {
 
   <h2>2. Array size</h2>
   <table>
-    <tr><th>Size</th><th>Sessions</th><th>Accuracy</th><th>Avg response</th><th>Avg streak</th></tr>
+    <tr><th>Size</th><th>Total sessions</th><th>Accuracy</th><th>Avg response</th><th>Avg streak</th></tr>
     ${sizes || '<tr><td colspan="5">No sessions</td></tr>'}
   </table>
 
   <h2>3. Display</h2>
   <table>
-    <tr><th>Condition</th><th>Sessions</th><th>Accuracy</th><th>Avg response</th></tr>
+    <tr><th>Condition</th><th>Total sessions</th><th>Accuracy</th><th>Avg response</th></tr>
     ${messy || '<tr><td colspan="4">No sessions</td></tr>'}
   </table>
 

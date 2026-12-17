@@ -3,11 +3,20 @@ import { LineChart, type ChartPoint, type ChartSeries } from '../components/Line
 import { exportReportPdf } from '../lib/reportPdf'
 import { learnerPlural, learnerSingular } from '../lib/roleLabels'
 import { formatSessionLogDuration } from '../lib/sessionDuration'
-import { useAdminStore, type CardAccuracyItem, type ClientProfile } from '../stores/adminStore'
+import {
+  useAdminStore,
+  type CardAccuracyItem,
+  type ClientProfile,
+  type ClientReportSummary,
+  type MissTries,
+  type SessionSeriesItem,
+} from '../stores/adminStore'
 import { useAuthStore } from '../stores/authStore'
 
-/** Same palette as Expo dtt-admin — one color per array size line. */
+/** Same palette as Expo dtt-admin — accent for the active array-size filter. */
 const SIZE_COLORS = ['#1E293B', '#2563EB', '#D97706', '#059669', '#7C3AED', '#DB2777', '#0891B2']
+
+type ListExpand = 'short' | 'more' | 'all'
 
 function msToSec(ms: number | null | undefined): string {
   if (ms == null || ms === 0) return '—'
@@ -24,11 +33,10 @@ function fmtDateShort(iso: string): string {
   return `${d.getMonth() + 1}/${d.getDate()}`
 }
 
-/** ABA first-try accuracy coloring — matches mobile. */
+/** First-try / error %: green when strong, otherwise neutral — never red/yellow. */
 function accuracyColor(pct: number): string {
-  if (pct < 50) return '#EF4444'
-  if (pct < 80) return '#F59E0B'
-  return '#10B981'
+  if (pct >= 80) return '#059669'
+  return '#1E293B'
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -49,12 +57,140 @@ function KvRow({ label, value }: { label: string; value: string }) {
   )
 }
 
+function ShowMoreControls({
+  expand,
+  onChange,
+  total,
+  shortCount,
+  moreCount,
+}: {
+  expand: ListExpand
+  onChange: (next: ListExpand) => void
+  total: number
+  shortCount: number
+  moreCount: number
+}) {
+  if (total <= shortCount) return null
+  return (
+    <div className="show-more-row">
+      {expand !== 'short' && (
+        <button type="button" className="btn secondary" onClick={() => onChange('short')}>
+          Show less
+        </button>
+      )}
+      {expand === 'short' && (
+        <button type="button" className="btn secondary" onClick={() => onChange('more')}>
+          Show more ({Math.min(moreCount, total)})
+        </button>
+      )}
+      {expand === 'more' && total > moreCount && (
+        <button type="button" className="btn secondary" onClick={() => onChange('all')}>
+          Show all ({total})
+        </button>
+      )}
+      {expand === 'all' && total > moreCount && (
+        <button type="button" className="btn secondary" onClick={() => onChange('more')}>
+          Show {moreCount}
+        </button>
+      )}
+    </div>
+  )
+}
+
+function listLimit(expand: ListExpand, shortCount: number, moreCount: number): number {
+  if (expand === 'short') return shortCount
+  if (expand === 'more') return moreCount
+  return Number.POSITIVE_INFINITY
+}
+
+/** Clean clinical sessions only — messy / shuffle stay out of summary numbers. */
+function isSummarySession(s: SessionSeriesItem): boolean {
+  return !s.messy && !s.shuffle_mode
+}
+
+function summarizeCleanSessions(
+  series: SessionSeriesItem[],
+  days: number,
+): ClientReportSummary | null {
+  const clean = series.filter(isSummarySession)
+  if (clean.length === 0) return null
+
+  const totalCardsPlayed = clean.reduce((sum, s) => sum + (s.total_correct || 0), 0)
+  const correctFirstTry = clean.reduce((sum, s) => sum + (s.correct_first_try || 0), 0)
+  const incorrectTrials = Math.max(0, totalCardsPlayed - correctFirstTry)
+  const accuracy = totalCardsPlayed > 0 ? (correctFirstTry / totalCardsPlayed) * 100 : 0
+  const errorRate = totalCardsPlayed > 0 ? (incorrectTrials / totalCardsPlayed) * 100 : 0
+  const bestStreak = clean.reduce((max, s) => Math.max(max, s.longest_streak || 0), 0)
+  const avgStreak =
+    clean.length > 0
+      ? Math.round(
+          (clean.reduce((sum, s) => sum + (s.longest_streak || 0), 0) / clean.length) * 10,
+        ) / 10
+      : 0
+
+  const correctMs = clean
+    .map((s) => s.avg_response_correct_ms)
+    .filter((v): v is number => v != null && v > 0)
+  const incorrectMs = clean
+    .map((s) => s.avg_response_incorrect_ms)
+    .filter((v): v is number => v != null && v > 0)
+  const durations = clean
+    .map((s) => s.duration_seconds ?? s.fallback_duration_seconds)
+    .filter((v): v is number => v != null && v > 0)
+
+  const avg = (vals: number[]) =>
+    vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : 0
+
+  return {
+    sessions: clean.length,
+    totalCardsPlayed,
+    correctFirstTry,
+    incorrectTrials,
+    totalIncorrectPresses: 0,
+    accuracy: Math.round(accuracy * 10) / 10,
+    errorRate: Math.round(errorRate * 10) / 10,
+    bestStreak,
+    avgStreak,
+    avgCorrectResponseMs: avg(correctMs),
+    avgIncorrectResponseMs: avg(incorrectMs),
+    avgSessionDurationSec: avg(durations),
+    messySessions: 0,
+    shuffleSessions: 0,
+    days,
+  }
+}
+
+/** Of first-try misses: how many recovered on 2nd / 3rd press (ABA recovery). */
+function attemptRecovery(missTries: MissTries | null): {
+  firstTryMisses: number
+  secondCorrect: number
+  thirdCorrect: number
+  secondPct: number | null
+  thirdPct: number | null
+} | null {
+  if (!missTries) return null
+  const firstTryMisses = missTries.try1
+  const secondCorrect = Math.max(0, missTries.try1 - missTries.try2)
+  const thirdCorrect = Math.max(0, missTries.try2 - missTries.try3)
+  const pct = (n: number) =>
+    firstTryMisses > 0 ? Math.round((n / firstTryMisses) * 1000) / 10 : null
+  return {
+    firstTryMisses,
+    secondCorrect,
+    thirdCorrect,
+    secondPct: pct(secondCorrect),
+    thirdPct: pct(thirdCorrect),
+  }
+}
+
 function CardAccuracyTable({
   rows,
   emptyNote,
+  startIndex = 0,
 }: {
   rows: CardAccuracyItem[]
   emptyNote: string
+  startIndex?: number
 }) {
   if (rows.length === 0) {
     return <p className="chart-empty">{emptyNote}</p>
@@ -68,7 +204,7 @@ function CardAccuracyTable({
             <th>Card</th>
             <th>Trials</th>
             <th>✓ 1st</th>
-            <th>Errors</th>
+            <th>Incorrect</th>
             <th>Acc%</th>
             <th>Avg Resp</th>
           </tr>
@@ -76,7 +212,7 @@ function CardAccuracyTable({
         <tbody>
           {rows.map((r, i) => (
             <tr key={r.card_id ?? i}>
-              <td className="muted">{i + 1}</td>
+              <td className="muted">{startIndex + i + 1}</td>
               <td>{r.card_label ?? '—'}</td>
               <td>{r.total_shown}</td>
               <td>{r.correct}</td>
@@ -117,6 +253,10 @@ export function ReportsPage() {
   const [presetId, setPresetId] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState<string | null>(null)
+  const [selectedArraySize, setSelectedArraySize] = useState<number | null>(null)
+  const [worstExpand, setWorstExpand] = useState<ListExpand>('short')
+  const [bestExpand, setBestExpand] = useState<ListExpand>('short')
+  const [logExpand, setLogExpand] = useState<ListExpand>('short')
   const chartHostRef = useRef<HTMLDivElement>(null)
   const [chartWidth, setChartWidth] = useState(640)
   const learnerWord = learnerSingular(profile?.role, true)
@@ -155,60 +295,90 @@ export function ReportsPage() {
   const onPickClient = (next: ClientProfile) => {
     selectClient(next)
     setPresetId(null)
+    setWorstExpand('short')
+    setBestExpand('short')
+    setLogExpand('short')
   }
 
-  const report = clientReport
+  const cleanSeries = useMemo(
+    () => sessionSeries.filter(isSummarySession),
+    [sessionSeries],
+  )
+
+  const report =
+    summarizeCleanSessions(sessionSeries, days) ??
+    (clientReport && clientReport.sessions === 0 ? clientReport : null)
+
+  const recovery = attemptRecovery(missTries)
   const programName = presetId
     ? (presets.find((p) => p.id === presetId)?.name ?? 'Preset')
     : 'Everything'
 
-  // sessionSeries chronological (oldest → newest). Each point = session first-try accuracy.
-  // Mobile splits into one series per array size (board difficulty), not 2nd/3rd-try overlays.
   const arraySizes = useMemo(
-    () => [...new Set(sessionSeries.map((s) => s.num_pairs))].sort((a, b) => a - b),
-    [sessionSeries],
+    () => [...new Set(cleanSeries.map((s) => s.num_pairs))].sort((a, b) => a - b),
+    [cleanSeries],
+  )
+
+  useEffect(() => {
+    if (arraySizes.length === 0) {
+      setSelectedArraySize(null)
+      return
+    }
+    if (selectedArraySize == null || !arraySizes.includes(selectedArraySize)) {
+      setSelectedArraySize(arraySizes[0])
+    }
+  }, [arraySizes, selectedArraySize])
+
+  const sizeSeries = useMemo(
+    () =>
+      selectedArraySize == null
+        ? []
+        : cleanSeries.filter((s) => s.num_pairs === selectedArraySize),
+    [cleanSeries, selectedArraySize],
   )
 
   const xLabels = useMemo(
-    () => sessionSeries.map((s, i) => ({ x: i, label: fmtDateShort(s.started_at) })),
-    [sessionSeries],
+    () => sizeSeries.map((s, i) => ({ x: i, label: fmtDateShort(s.started_at) })),
+    [sizeSeries],
   )
 
-  const accuracySeries: ChartSeries[] = useMemo(
-    () =>
-      arraySizes.map((size, colorIndex) => ({
+  const accuracySeries: ChartSeries[] = useMemo(() => {
+    if (selectedArraySize == null || sizeSeries.length === 0) return []
+    const colorIndex = Math.max(0, arraySizes.indexOf(selectedArraySize))
+    return [
+      {
         color: SIZE_COLORS[colorIndex % SIZE_COLORS.length],
-        points: sessionSeries.flatMap((s, i) =>
-          s.num_pairs === size
-            ? [{ x: i, y: s.accuracy, label: fmtDateShort(s.started_at) }]
-            : [],
-        ),
-      })),
-    [arraySizes, sessionSeries],
-  )
+        points: sizeSeries.map((s, i) => ({
+          x: i,
+          y: s.accuracy,
+          label: fmtDateShort(s.started_at),
+        })),
+      },
+    ]
+  }, [arraySizes, selectedArraySize, sizeSeries])
 
   const correctRespPts: ChartPoint[] = useMemo(
     () =>
-      sessionSeries
+      sizeSeries
         .map((s, i) => ({
           x: i,
           y: (s.avg_response_correct_ms ?? 0) / 1000,
           label: `S${i + 1}`,
         }))
         .filter((p) => p.y > 0),
-    [sessionSeries],
+    [sizeSeries],
   )
 
   const incorrectRespPts: ChartPoint[] = useMemo(
     () =>
-      sessionSeries
+      sizeSeries
         .map((s, i) => ({
           x: i,
           y: (s.avg_response_incorrect_ms ?? 0) / 1000,
           label: `S${i + 1}`,
         }))
         .filter((p) => p.y > 0),
-    [sessionSeries],
+    [sizeSeries],
   )
 
   const maxResp = Math.max(
@@ -217,12 +387,19 @@ export function ReportsPage() {
     1,
   )
 
-  const worstCards = cardAccuracy.slice(0, 15)
-  const bestCards = [...cardAccuracy].reverse().slice(0, 15)
-  const sessionLog = [...sessionSeries].reverse()
+  const worstAll = cardAccuracy
+  const bestAll = useMemo(() => [...cardAccuracy].reverse(), [cardAccuracy])
+  const worstLimit = listLimit(worstExpand, 7, 15)
+  const bestLimit = listLimit(bestExpand, 7, 15)
+  const worstCards = worstAll.slice(0, worstLimit)
+  const bestCards = bestAll.slice(0, bestLimit)
+
+  const sessionLog = useMemo(() => [...sessionSeries].reverse(), [sessionSeries])
+  const logLimit = listLimit(logExpand, 8, 30)
+  const visibleLog = sessionLog.slice(0, logLimit)
 
   const onExportPdf = async () => {
-    if (!client || !clientReport || clientReport.sessions === 0) return
+    if (!client || !report || report.sessions === 0) return
     setExporting(true)
     setExportError(null)
     const { error } = await exportReportPdf({
@@ -231,11 +408,12 @@ export function ReportsPage() {
       programName: presetFilterReady ? programName : 'Everything',
       days,
       generatedAt: new Date().toLocaleString(),
-      report: clientReport,
-      series: sessionSeries,
+      report,
+      series: cleanSeries,
       arrayBreakdown,
       messyBreakdown,
       cards: cardAccuracy,
+      recovery,
     })
     setExporting(false)
     if (error) setExportError(error)
@@ -254,6 +432,30 @@ export function ReportsPage() {
       </div>
     )
   }
+
+  const sizeFilterButtons =
+    arraySizes.length === 0 ? null : (
+      <div className="segmented array-size-filter" role="group" aria-label="Array size">
+        {arraySizes.map((size, i) => (
+          <button
+            key={size}
+            type="button"
+            className={selectedArraySize === size ? 'on' : ''}
+            style={
+              selectedArraySize === size
+                ? {
+                    background: SIZE_COLORS[i % SIZE_COLORS.length],
+                    borderColor: SIZE_COLORS[i % SIZE_COLORS.length],
+                  }
+                : undefined
+            }
+            onClick={() => setSelectedArraySize(size)}
+          >
+            {size}
+          </button>
+        ))}
+      </div>
+    )
 
   return (
     <div>
@@ -320,15 +522,15 @@ export function ReportsPage() {
 
       {presetFilterReady && (
         <p className="table-note">
-          Everything mixes every program. Pick one preset to keep home and clinic apart. Inside a
-          preset, each array size is its own chart line (first-try accuracy per session).
+          Everything mixes every program. Pick one preset to keep home and clinic apart. Charts show
+          one array size at a time (first-try accuracy per session).
         </p>
       )}
 
       {!presetFilterReady && (
         <div className="warn-banner">
-          Preset filtering is not available on this backend yet. Showing all sessions. Array size
-          is still drawn as separate lines.
+          Preset filtering is not available on this backend yet. Showing all sessions. Use the array
+          size buttons on each chart to focus one board size.
         </div>
       )}
 
@@ -350,7 +552,7 @@ export function ReportsPage() {
             <p className="report-note">
               Accuracy definition (ABA DTT standard): correct on the first press only. A card is
               scored as incorrect if any retry was required, even if the correct match was
-              eventually made.
+              eventually made. Summary excludes messy and shuffle sessions.
             </p>
             {report && report.sessions > 0 && (
               <div className="export-row">
@@ -371,25 +573,37 @@ export function ReportsPage() {
           </div>
 
           {!report || report.sessions === 0 ? (
-            <p className="muted">No sessions recorded in the selected period.</p>
+            <p className="muted">
+              No clean sessions in the selected period (messy / shuffle sessions are hidden from
+              summary).
+            </p>
           ) : (
             <div ref={chartHostRef}>
-              {/* 1. Big summary stats first */}
               <Section title="1. Summary Statistics">
                 <div className="stat-grid summary-stats">
                   <div className="stat-card highlight">
                     <span>First-try accuracy</span>
-                    <strong>{Math.round(report.accuracy)}%</strong>
+                    <strong style={{ color: accuracyColor(report.accuracy) }}>
+                      {Math.round(report.accuracy)}%
+                    </strong>
                     <em>
                       {report.correctFirstTry} / {report.totalCardsPlayed} cards
                     </em>
                   </div>
                   <div className="stat-card">
-                    <span>Error trials (retry)</span>
-                    <strong>
+                    <span>Incorrect trials</span>
+                    <strong style={{ color: accuracyColor(100 - report.errorRate) }}>
                       {report.incorrectTrials}{' '}
                       <small>({Math.round(report.errorRate)}%)</small>
                     </strong>
+                    {recovery && recovery.firstTryMisses > 0 ? (
+                      <em>
+                        2nd attempt correct {recovery.secondPct ?? 0}% · 3rd{' '}
+                        {recovery.thirdPct ?? 0}% of first-try misses
+                      </em>
+                    ) : (
+                      <em>Of cards that needed a retry</em>
+                    )}
                   </div>
                   <div className="stat-card">
                     <span>Best streak</span>
@@ -423,16 +637,6 @@ export function ReportsPage() {
                         : '—'}
                     </strong>
                   </div>
-                  <div className="stat-card">
-                    <span>Messy / shuffle</span>
-                    <strong>
-                      {report.messySessions} messy · {report.shuffleSessions} shuffle
-                    </strong>
-                  </div>
-                  <div className="stat-card">
-                    <span>Raw incorrect presses</span>
-                    <strong>{report.totalIncorrectPresses}</strong>
-                  </div>
                 </div>
                 <div className="kv-block">
                   <KvRow label="Total Sessions" value={String(report.sessions)} />
@@ -442,13 +646,21 @@ export function ReportsPage() {
                     value={`${report.correctFirstTry}  (${report.accuracy}%)`}
                   />
                   <KvRow
-                    label="Error Trials (retry required)"
+                    label="Incorrect Trials"
                     value={`${report.incorrectTrials}  (${report.errorRate}%)`}
                   />
-                  <KvRow
-                    label="Raw Incorrect Presses"
-                    value={String(report.totalIncorrectPresses)}
-                  />
+                  {recovery && recovery.firstTryMisses > 0 && (
+                    <>
+                      <KvRow
+                        label="Second Attempt Correct"
+                        value={`${recovery.secondCorrect}  (${recovery.secondPct ?? 0}% of first-try misses)`}
+                      />
+                      <KvRow
+                        label="Third Attempt Correct"
+                        value={`${recovery.thirdCorrect}  (${recovery.thirdPct ?? 0}% of first-try misses)`}
+                      />
+                    </>
+                  )}
                   <KvRow label="Best Streak" value={String(report.bestStreak)} />
                   <KvRow label="Avg Streak" value={String(report.avgStreak)} />
                   <KvRow
@@ -467,127 +679,111 @@ export function ReportsPage() {
                         : '—'
                     }
                   />
-                  <KvRow
-                    label="Sessions w/ Messy Mode"
-                    value={`${report.messySessions} / ${report.sessions}`}
-                  />
-                  <KvRow
-                    label="Sessions w/ Shuffle"
-                    value={`${report.shuffleSessions} / ${report.sessions}`}
-                  />
                 </div>
               </Section>
 
-              {/* Wrong presses by try (mobile section between summary and charts) */}
-              <Section title="Wrong presses by try">
-                {!missTries ? (
+              <Section title="After a miss — recovery on later tries">
+                {!recovery ? (
                   <p className="chart-empty">
-                    Later misses will show here after the miss-tries database update is available.
+                    Later-try recovery will show here after the miss-tries database update is
+                    available.
                   </p>
+                ) : recovery.firstTryMisses === 0 ? (
+                  <p className="chart-empty">No first-try misses in this period.</p>
                 ) : (
                   <>
                     <p className="table-note">
-                      A 1st miss is the first wrong drop or tap on that card. A 2nd miss is wrong
-                      again after choices were removed. A 3rd miss is wrong once more.
+                      Percents are of first-try misses (ABA): of trials missed on the first press,
+                      how many were correct on the second try, and how many on the third.
                     </p>
                     <div className="stat-grid">
                       <div className="stat-card">
-                        <span>1st miss</span>
-                        <strong>{missTries.try1}</strong>
+                        <span>Second attempt correct</span>
+                        <strong style={{ color: accuracyColor(recovery.secondPct ?? 0) }}>
+                          {recovery.secondPct ?? 0}%
+                        </strong>
+                        <em>
+                          {recovery.secondCorrect} / {recovery.firstTryMisses} first-try misses
+                        </em>
                       </div>
                       <div className="stat-card">
-                        <span>2nd miss</span>
-                        <strong>{missTries.try2}</strong>
-                      </div>
-                      <div className="stat-card">
-                        <span>3rd miss</span>
-                        <strong>{missTries.try3}</strong>
-                      </div>
-                      <div className="stat-card">
-                        <span>4th+</span>
-                        <strong>{missTries.try4plus}</strong>
+                        <span>Third attempt correct</span>
+                        <strong style={{ color: accuracyColor(recovery.thirdPct ?? 0) }}>
+                          {recovery.thirdPct ?? 0}%
+                        </strong>
+                        <em>
+                          {recovery.thirdCorrect} / {recovery.firstTryMisses} first-try misses
+                        </em>
                       </div>
                     </div>
-                    {missTries.byCard
-                      .filter((c) => c.try2 + c.try3 + c.try4plus > 0)
-                      .map((c, i) => (
-                        <p key={`${c.card_label}-${i}`} className="table-note">
-                          {c.card_label}: 1st {c.try1}, 2nd {c.try2}, 3rd {c.try3}
-                          {c.try4plus ? `, later ${c.try4plus}` : ''}
-                        </p>
-                      ))}
                   </>
                 )}
               </Section>
 
-              {/* 2. Accuracy trend — first-try % per session, one line per array size */}
-              <Section title="2. Accuracy by array size — each color is one board size">
-                {accuracySeries.every((s) => s.points.length === 0) ? (
-                  <p className="chart-empty">Need a finished session to plot.</p>
+              <Section title="2. Accuracy by array size">
+                {arraySizes.length === 0 ? (
+                  <p className="chart-empty">Need a finished clean session to plot.</p>
                 ) : (
                   <>
                     <p className="table-note">
-                      Each dot is one session&apos;s first-try accuracy (ABA). Lines split by array
-                      size so harder boards (more cards) stay comparable. Second/third-try rates are
-                      not overlaid here — see Wrong presses by try above (same as mobile Admin).
+                      Each dot is one session&apos;s first-try accuracy (ABA). Pick one array size
+                      so boards of the same difficulty stay comparable.
                     </p>
-                    <div className="legend-row">
-                      {arraySizes.map((size, i) => (
-                        <span key={size} className="legend-item">
-                          <span
-                            className="legend-swatch"
-                            style={{
-                              background: SIZE_COLORS[i % SIZE_COLORS.length],
-                            }}
-                          />
-                          {size} cards
-                        </span>
-                      ))}
-                    </div>
-                    <LineChart
-                      series={accuracySeries}
-                      xLabels={xLabels}
-                      chartWidth={chartWidth}
-                      yMax={100}
-                      yMin={0}
-                      formatY={(v) => `${v}%`}
-                    />
+                    {sizeFilterButtons}
+                    {accuracySeries.every((s) => s.points.length === 0) ? (
+                      <p className="chart-empty">No sessions for this array size.</p>
+                    ) : (
+                      <LineChart
+                        series={accuracySeries}
+                        xLabels={xLabels}
+                        chartWidth={chartWidth}
+                        yMax={100}
+                        yMin={0}
+                        formatY={(v) => `${v}%`}
+                      />
+                    )}
                   </>
                 )}
               </Section>
 
-              {/* 3. Response time */}
-              <Section title="3. Response Time (s) — correct vs. incorrect per session">
-                {correctRespPts.length < 2 && incorrectRespPts.length < 2 ? (
+              <Section title="3. Response Time (s) — correct vs. incorrect">
+                {arraySizes.length === 0 ? (
                   <p className="chart-empty">Insufficient response time data to plot.</p>
                 ) : (
                   <>
-                    <div className="legend-row">
-                      <span className="legend-item">
-                        <span className="legend-swatch" style={{ background: '#1E293B' }} />
-                        Correct response
-                      </span>
-                      <span className="legend-item">
-                        <span className="legend-swatch" style={{ background: '#94A3B8' }} />
-                        Incorrect response (dashed)
-                      </span>
-                    </div>
-                    <LineChart
-                      series={[
-                        { points: correctRespPts, color: '#1E293B' },
-                        { points: incorrectRespPts, color: '#94A3B8', dashed: true },
-                      ]}
-                      xLabels={xLabels}
-                      chartWidth={chartWidth}
-                      yMax={Math.ceil(maxResp * 1.1) || 5}
-                      yMin={0}
-                      formatY={(v) => `${v.toFixed(1)}s`}
-                    />
+                    <p className="table-note">Same array-size filter as the accuracy chart above.</p>
+                    {sizeFilterButtons}
+                    {correctRespPts.length < 2 && incorrectRespPts.length < 2 ? (
+                      <p className="chart-empty">Insufficient response time data for this size.</p>
+                    ) : (
+                      <>
+                        <div className="legend-row">
+                          <span className="legend-item">
+                            <span className="legend-swatch" style={{ background: '#1E293B' }} />
+                            Correct response
+                          </span>
+                          <span className="legend-item">
+                            <span className="legend-swatch" style={{ background: '#94A3B8' }} />
+                            Incorrect response (dashed)
+                          </span>
+                        </div>
+                        <LineChart
+                          series={[
+                            { points: correctRespPts, color: '#1E293B' },
+                            { points: incorrectRespPts, color: '#94A3B8', dashed: true },
+                          ]}
+                          xLabels={xLabels}
+                          chartWidth={chartWidth}
+                          yMax={Math.ceil(maxResp * 1.1) || 5}
+                          yMin={0}
+                          formatY={(v) => `${v.toFixed(1)}s`}
+                        />
+                      </>
+                    )}
                   </>
                 )}
               </Section>
 
-              {/* 4. Array size table */}
               <Section title="4. Array size inside this program">
                 {arrayBreakdown.length === 0 ? (
                   <p className="chart-empty">No breakdown data available.</p>
@@ -597,7 +793,7 @@ export function ReportsPage() {
                       <thead>
                         <tr>
                           <th>Cards</th>
-                          <th>N sessions</th>
+                          <th>Total sessions</th>
                           <th>Accuracy%</th>
                           <th>Avg Resp</th>
                           <th>Avg Streak</th>
@@ -619,7 +815,6 @@ export function ReportsPage() {
                 )}
               </Section>
 
-              {/* 5. Messy vs normal */}
               <Section title="5. Breakdown by Display Condition">
                 {messyBreakdown.length === 0 ? (
                   <p className="chart-empty">No breakdown data available.</p>
@@ -629,7 +824,7 @@ export function ReportsPage() {
                       <thead>
                         <tr>
                           <th>Condition</th>
-                          <th>N sessions</th>
+                          <th>Total sessions</th>
                           <th>Accuracy%</th>
                           <th>Avg Resp</th>
                         </tr>
@@ -649,36 +844,41 @@ export function ReportsPage() {
                 )}
               </Section>
 
-              {/* 6–7. Best / worst cards — green / orange / red */}
               <Section title="6. Struggling With — Worst to Best">
-                <div className="card-tier-hint">
-                  <span className="tier red">&lt;50% red</span>
-                  <span className="tier orange">50–79% orange</span>
-                  <span className="tier green">≥80% green</span>
-                </div>
                 <CardAccuracyTable
                   rows={worstCards}
                   emptyNote="No card data. Sessions must use a custom dataset."
                 />
+                <ShowMoreControls
+                  expand={worstExpand}
+                  onChange={setWorstExpand}
+                  total={worstAll.length}
+                  shortCount={7}
+                  moreCount={15}
+                />
               </Section>
 
               <Section title="7. Strongest Cards — Best to Worst">
-                <div className="card-tier-hint">
-                  <span className="tier green">≥80% green</span>
-                  <span className="tier orange">50–79% orange</span>
-                  <span className="tier red">&lt;50% red</span>
-                </div>
                 <CardAccuracyTable
                   rows={bestCards}
                   emptyNote="No card data. Sessions must use a custom dataset."
                 />
+                <ShowMoreControls
+                  expand={bestExpand}
+                  onChange={setBestExpand}
+                  total={bestAll.length}
+                  shortCount={7}
+                  moreCount={15}
+                />
               </Section>
 
-              {/* 8. Session log LAST — kept, not deleted */}
-              <Section title={`8. Session Log — ${sessionSeries.length} total (most recent first)`}>
+              <Section
+                title={`8. Session Log — ${sessionSeries.length} total (most recent first)`}
+              >
                 <p className="table-note">
                   Config: [pairs] cards · messy · shuffle | 1st/Total = first-try correct / cards
-                  played
+                  played. Messy / shuffle still appear here; they are excluded from summary stats
+                  above.
                 </p>
                 <div className="table-wrap">
                   <table className="data">
@@ -694,14 +894,14 @@ export function ReportsPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {sessionLog.length === 0 ? (
+                      {visibleLog.length === 0 ? (
                         <tr>
                           <td colSpan={7} className="muted">
                             No sessions in this period.
                           </td>
                         </tr>
                       ) : (
-                        sessionLog.map((s) => {
+                        visibleLog.map((s) => {
                           const duration = formatSessionLogDuration(s.duration_seconds, {
                             endedAt: s.ended_at,
                             fallbackSeconds: s.fallback_duration_seconds,
@@ -715,7 +915,14 @@ export function ReportsPage() {
                                 {s.messy ? ' · messy' : ''}
                                 {s.shuffle_mode ? ' · shuffle' : ''}
                               </td>
-                              <td style={{ fontWeight: 700 }}>{Math.round(s.accuracy)}%</td>
+                              <td
+                                style={{
+                                  fontWeight: 700,
+                                  color: accuracyColor(Math.round(s.accuracy)),
+                                }}
+                              >
+                                {Math.round(s.accuracy)}%
+                              </td>
                               <td>
                                 {s.correct_first_try}/{s.total_correct}
                               </td>
@@ -730,6 +937,13 @@ export function ReportsPage() {
                     </tbody>
                   </table>
                 </div>
+                <ShowMoreControls
+                  expand={logExpand}
+                  onChange={setLogExpand}
+                  total={sessionLog.length}
+                  shortCount={8}
+                  moreCount={30}
+                />
               </Section>
             </div>
           )}
