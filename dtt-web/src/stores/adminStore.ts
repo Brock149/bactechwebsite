@@ -164,6 +164,17 @@ export interface Clinic {
   created_at: string
 }
 
+export type ShareScope = 'all' | 'org_only' | 'none'
+
+export interface PatientOrgShare {
+  patient_id: string
+  clinic_id: string
+  share_scope: ShareScope
+  clinic_name?: string
+  clinic_code?: string
+  updated_at?: string
+}
+
 export interface Preset {
   id: string
   name: string
@@ -243,6 +254,18 @@ interface AdminState {
     clientProfileId: string,
     presetId: string,
   ) => Promise<{ error: string | null }>
+  fetchPatientOrgShares: (
+    patientId: string,
+  ) => Promise<{ data: PatientOrgShare[]; error: string | null }>
+  setPatientOrgShare: (
+    patientId: string,
+    clinicId: string,
+    scope: ShareScope,
+  ) => Promise<{ error: string | null }>
+  claimPatientOwnership: (
+    patientId: string,
+  ) => Promise<{ data: ClientProfile | null; error: string | null }>
+  leaveOrganization: (profileId: string) => Promise<{ error: string | null }>
 }
 
 export const useAdminStore = create<AdminState>((set) => ({
@@ -484,5 +507,59 @@ export const useAdminStore = create<AdminState>((set) => ({
       }))
     }
     return { error: error?.message ?? null }
+  },
+
+  fetchPatientOrgShares: async (patientId) => {
+    const { data, error } = await supabase.rpc('get_patient_org_shares', {
+      p_patient_id: patientId,
+    })
+    if (error) {
+      return { data: [], error: error.message }
+    }
+    return { data: (Array.isArray(data) ? data : []) as PatientOrgShare[], error: null }
+  },
+
+  setPatientOrgShare: async (patientId, clinicId, scope) => {
+    const { error } = await supabase.rpc('set_patient_org_share', {
+      p_patient_id: patientId,
+      p_clinic_id: clinicId,
+      p_scope: scope,
+    })
+    return { error: error?.message ?? null }
+  },
+
+  claimPatientOwnership: async (patientId) => {
+    const { data, error } = await supabase.rpc('claim_patient_ownership', {
+      p_patient_id: patientId,
+    })
+    if (!error && data) {
+      const claimed = data as ClientProfile
+      set((state) => ({
+        clients: state.clients.map((c) => (c.id === patientId ? { ...c, ...claimed } : c)),
+        selectedClient:
+          state.selectedClient?.id === patientId
+            ? { ...state.selectedClient, ...claimed }
+            : state.selectedClient,
+      }))
+    }
+    return { data: (data as ClientProfile) ?? null, error: error?.message ?? null }
+  },
+
+  leaveOrganization: async (profileId) => {
+    const { error } = await supabase.rpc('leave_organization', {
+      p_profile_id: profileId,
+    })
+    if (error) {
+      // Older databases may not have the RPC yet — fall back to clearing this profile only
+      const { error: fallbackError } = await supabase
+        .from('profiles')
+        .update({ clinic_id: null })
+        .eq('id', profileId)
+      if (fallbackError) return { error: error.message }
+      set({ clinic: null })
+      return { error: null }
+    }
+    set({ clinic: null })
+    return { error: null }
   },
 }))

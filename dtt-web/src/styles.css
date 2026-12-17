@@ -987,6 +987,33 @@ table.data tr:last-child td {
   cursor: wait;
 }
 
+.share-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin-top: 0.75rem;
+}
+
+.share-option {
+  display: flex;
+  gap: 0.65rem;
+  align-items: flex-start;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-alt);
+  cursor: pointer;
+}
+
+.share-option.on {
+  border-color: var(--primary);
+  background: var(--primary-light);
+}
+
+.share-option input {
+  margin-top: 0.2rem;
+}
+
 @media (max-width: 720px) {
   .topbar {
     flex-direction: column;

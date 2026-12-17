@@ -5,10 +5,30 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   type ClientSettings,
   type Dataset,
+  type PatientOrgShare,
   type Preset,
+  type ShareScope,
   useAdminStore,
 } from '../stores/adminStore'
 import { useAuthStore } from '../stores/authStore'
+
+const SHARE_OPTIONS: { value: ShareScope; label: string; hint: string }[] = [
+  {
+    value: 'all',
+    label: 'See all play history',
+    hint: 'Everything this child has played, including home.',
+  },
+  {
+    value: 'org_only',
+    label: 'Only sessions from this organization’s presets',
+    hint: 'Home play stays private to you.',
+  },
+  {
+    value: 'none',
+    label: 'See nothing',
+    hint: 'Hide this child from the organization’s lists and reports.',
+  },
+]
 
 const PAIR_OPTIONS = [2, 3, 4, 5, 6, 8, 10] as const
 const CARDS_LEFT_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const
@@ -237,18 +257,26 @@ export function ClientConfigurePage() {
     datasets,
     presets,
     loadingPresets,
+    clinic,
     fetchClients,
     fetchDatasets,
     fetchPresets,
+    fetchClinic,
     createPreset,
     updatePreset,
     deletePreset,
     setActivePreset,
+    fetchPatientOrgShares,
+    setPatientOrgShare,
+    claimPatientOwnership,
   } = useAdminStore()
 
   const isParent = profile?.role === 'parent'
   const myRole: 'parent' | 'clinic' = isParent ? 'parent' : 'clinic'
   const client = clients.find((c) => c.id === id)
+  const ownsClient = !!client && client.handler_id === profile?.id
+  const canClaim =
+    isParent && !!client && !ownsClient && !!profile?.clinic_id && client.clinic_id === profile.clinic_id
 
   const [mode, setMode] = useState<Mode>('list')
   const [editingPreset, setEditingPreset] = useState<Preset | null>(null)
@@ -256,16 +284,100 @@ export function ClientConfigurePage() {
   const [settings, setSettings] = useState<ClientSettings>(DEFAULT_CLIENT_SETTINGS)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [shares, setShares] = useState<PatientOrgShare[]>([])
+  const [shareReady, setShareReady] = useState(true)
+  const [savingShare, setSavingShare] = useState(false)
+  const [claiming, setClaiming] = useState(false)
+  const [ownershipMessage, setOwnershipMessage] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     if (!id || !profile?.id) return
     if (clients.length === 0) await fetchClients(profile.id)
     await Promise.all([fetchPresets(id), fetchDatasets(profile.id, profile.clinic_id)])
-  }, [id, profile?.id, profile?.clinic_id, clients.length, fetchClients, fetchPresets, fetchDatasets])
+    if (profile.clinic_id) void fetchClinic(profile.clinic_id)
+    if (isParent) {
+      const { data, error: shareError } = await fetchPatientOrgShares(id)
+      if (shareError && /could not find the function|schema cache/i.test(shareError)) {
+        setShareReady(false)
+        setShares([])
+      } else {
+        setShareReady(true)
+        setShares(data)
+      }
+    }
+  }, [
+    id,
+    profile?.id,
+    profile?.clinic_id,
+    clients.length,
+    isParent,
+    fetchClients,
+    fetchPresets,
+    fetchDatasets,
+    fetchClinic,
+    fetchPatientOrgShares,
+  ])
 
   useEffect(() => {
     void load()
   }, [load])
+
+  const activeShareClinicId = client?.clinic_id ?? profile?.clinic_id ?? null
+  const activeShare =
+    shares.find((s) => s.clinic_id === activeShareClinicId) ??
+    (activeShareClinicId && clinic?.id === activeShareClinicId
+      ? {
+          patient_id: id,
+          clinic_id: activeShareClinicId,
+          share_scope: 'all' as ShareScope,
+          clinic_name: clinic.name,
+        }
+      : null)
+
+  const onShareChange = async (scope: ShareScope) => {
+    if (!activeShareClinicId || !ownsClient) return
+    setSavingShare(true)
+    setError(null)
+    const { error: shareError } = await setPatientOrgShare(id, activeShareClinicId, scope)
+    setSavingShare(false)
+    if (shareError) {
+      setError(shareError)
+      return
+    }
+    setShares((prev) => {
+      const rest = prev.filter((s) => s.clinic_id !== activeShareClinicId)
+      return [
+        ...rest,
+        {
+          patient_id: id,
+          clinic_id: activeShareClinicId,
+          share_scope: scope,
+          clinic_name: clinic?.name ?? activeShare?.clinic_name,
+        },
+      ]
+    })
+  }
+
+  const onClaim = async () => {
+    if (!canClaim) return
+    if (
+      !window.confirm(
+        `Take ownership of ${client?.name ?? 'this child'}? You will become the lasting home for their play history. The organization can still see what you allow under Sharing.`,
+      )
+    ) {
+      return
+    }
+    setClaiming(true)
+    setOwnershipMessage(null)
+    const { error: claimError } = await claimPatientOwnership(id)
+    setClaiming(false)
+    if (claimError) {
+      setError(claimError)
+      return
+    }
+    setOwnershipMessage('You now own this child’s account history.')
+    void load()
+  }
 
   const onChange = <K extends keyof ClientSettings>(key: K, value: ClientSettings[K]) =>
     setSettings((prev) => ({ ...prev, [key]: value }))
@@ -355,6 +467,57 @@ export function ClientConfigurePage() {
           ? 'Home presets are the program you run at home. Clinic presets come from the organization. Play uses the one marked Active.'
           : "Clinic presets are this organization's program. Home presets belong to the parent. Play uses the one marked Active."}
       </p>
+
+      {canClaim && (
+        <div className="card" style={{ marginBottom: '1rem', borderColor: 'var(--warning)' }}>
+          <h2 style={{ marginTop: 0, fontSize: '1.05rem' }}>Take ownership</h2>
+          <p className="muted">
+            The clinic added this child first. When you have a parent account, you should own their
+            history. Tap below to move ownership to you — play history is kept.
+          </p>
+          <button className="btn" type="button" disabled={claiming} onClick={() => void onClaim()}>
+            {claiming ? 'Taking ownership…' : 'Take ownership'}
+          </button>
+        </div>
+      )}
+
+      {ownershipMessage && <p className="muted">{ownershipMessage}</p>}
+
+      {isParent && ownsClient && activeShareClinicId && shareReady && (
+        <div className="card" style={{ marginBottom: '1rem' }}>
+          <h2 style={{ marginTop: 0, fontSize: '1.05rem' }}>Sharing with organization</h2>
+          <p className="muted">
+            You choose what{' '}
+            <strong>{activeShare?.clinic_name ?? clinic?.name ?? 'this organization'}</strong> can
+            see. (You can only be in one org at a time for now.)
+          </p>
+          <div className="share-options" role="group" aria-label="What the organization can see">
+            {SHARE_OPTIONS.map((opt) => (
+              <label key={opt.value} className={`share-option ${activeShare?.share_scope === opt.value ? 'on' : ''}`}>
+                <input
+                  type="checkbox"
+                  checked={activeShare?.share_scope === opt.value}
+                  disabled={savingShare}
+                  onChange={() => void onShareChange(opt.value)}
+                />
+                <span>
+                  <strong>{opt.label}</strong>
+                  <br />
+                  <span className="muted">{opt.hint}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+          {savingShare && <p className="muted">Saving…</p>}
+        </div>
+      )}
+
+      {isParent && ownsClient && !shareReady && (
+        <p className="muted" style={{ marginBottom: '1rem' }}>
+          Sharing controls need a one-time database update on Supabase (migration 023). Ask Brock to
+          run it, then refresh.
+        </p>
+      )}
 
       <div className="toolbar">
         <h2 style={{ margin: 0, fontSize: '1rem' }}>

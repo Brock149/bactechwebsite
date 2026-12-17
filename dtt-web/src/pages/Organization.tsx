@@ -166,21 +166,26 @@ export function OrganizationPage() {
     if (isOwner) {
       if (
         !window.confirm(
-          'You own this organization. Leaving removes your profile from the org, but ownership stays on this account until you transfer it (not supported in-app yet). Members who already joined keep access. Continue?',
+          'You own this organization. Leaving removes you and the kids you manage from the org. Their play history stays on your account; the org loses access. Org ownership of the invite code stays on this account for now. Continue?',
         )
       ) {
         return
       }
     } else if (
       !window.confirm(
-        'Leave organization? You will lose access to shared datasets and client data.',
+        'Leave this organization? Your child’s play history stays on your account. The organization loses access to kids you manage, and you lose access to shared photo sets.',
       )
     ) {
       return
     }
-    await supabase.from('profiles').update({ clinic_id: null }).eq('id', profile.id)
+    const { leaveOrganization } = useAdminStore.getState()
+    const { error: leaveError } = await leaveOrganization(profile.id)
+    if (leaveError) {
+      setError(leaveError)
+      return
+    }
     if (user) await fetchProfile(user.id)
-    setMessage('Left organization.')
+    setMessage('Left organization. Play history stayed on your account.')
   }
 
   const adminMembers = members.filter((m) => m.role === 'therapist' || m.role === 'parent')
@@ -229,8 +234,9 @@ export function OrganizationPage() {
               <strong>{ownerLabel}</strong>
             </p>
             <p className="muted" style={{ marginTop: '-0.35rem' }}>
-              Only the owner can rename the org or change the invite code. Ownership is the
-              account that created the clinic (not transferable in-app yet).
+              Only the owner can rename the org or change the invite code. Each staff person
+              should use their own login (not one shared clinic password). Parents control what
+              this org can see on each child’s Sharing settings.
             </p>
 
             {renaming && isOwner ? (
@@ -364,8 +370,8 @@ export function OrganizationPage() {
           <form className="card" style={{ marginBottom: '1rem' }} onSubmit={handleCreate}>
             <h2 style={{ marginTop: 0, fontSize: '1.05rem' }}>Create organization</h2>
             <p className="muted">
-              Clinics and schools can create an org to share datasets and view client data across
-              handlers. The creator becomes the owner.
+              Clinics and schools use the same Organization. You can only be in one at a time for
+              now. Give each staff person their own login. The creator becomes the owner.
             </p>
             <div className="field">
               <label htmlFor="org-name">Organization name</label>

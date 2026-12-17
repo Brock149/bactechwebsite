@@ -123,6 +123,11 @@ export function ClientsPage() {
                 <strong>{client.name}</strong>
                 <span className="muted">
                   Added {new Date(client.created_at).toLocaleDateString()}
+                  {profile?.role === 'parent' &&
+                  client.handler_id &&
+                  client.handler_id !== profile.id
+                    ? ' · Clinic-owned — open to take ownership'
+                    : ''}
                 </span>
               </div>
               <span className="muted">Presets ›</span>
