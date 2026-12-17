@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { learnerPlural, learnerSingular } from '../lib/roleLabels'
 import {
   DEFAULT_CLIENT_SETTINGS,
   type ClientSettings,
   type Dataset,
+  type OrgParentOption,
   type PatientOrgShare,
   type Preset,
   type ShareScope,
@@ -249,6 +250,16 @@ function SettingsForm({
   )
 }
 
+function presetGroupKey(preset: Preset): string {
+  if (preset.created_by_role === 'parent') return 'home'
+  return preset.clinic_id ?? `unnamed:${preset.clinic_name ?? 'org'}`
+}
+
+function presetGroupLabel(preset: Preset): string {
+  if (preset.created_by_role === 'parent') return 'Home presets'
+  return preset.clinic_name?.trim() || 'Organization presets'
+}
+
 export function ClientConfigurePage() {
   const { id = '' } = useParams()
   const profile = useAuthStore((s) => s.profile)
@@ -257,26 +268,27 @@ export function ClientConfigurePage() {
     datasets,
     presets,
     loadingPresets,
-    clinic,
+    organizations,
     fetchClients,
     fetchDatasets,
     fetchPresets,
-    fetchClinic,
+    fetchMyOrganizations,
     createPreset,
     updatePreset,
     deletePreset,
     setActivePreset,
     fetchPatientOrgShares,
     setPatientOrgShare,
-    claimPatientOwnership,
+    grantPatientOwnership,
+    listOrgParentsForTransfer,
   } = useAdminStore()
 
   const isParent = profile?.role === 'parent'
   const myRole: 'parent' | 'clinic' = isParent ? 'parent' : 'clinic'
   const client = clients.find((c) => c.id === id)
   const ownsClient = !!client && client.handler_id === profile?.id
-  const canClaim =
-    isParent && !!client && !ownsClient && !!profile?.clinic_id && client.clinic_id === profile.clinic_id
+  const canGrant =
+    !isParent && !!client && ownsClient
 
   const [mode, setMode] = useState<Mode>('list')
   const [editingPreset, setEditingPreset] = useState<Preset | null>(null)
@@ -287,14 +299,16 @@ export function ClientConfigurePage() {
   const [shares, setShares] = useState<PatientOrgShare[]>([])
   const [shareReady, setShareReady] = useState(true)
   const [savingShare, setSavingShare] = useState(false)
-  const [claiming, setClaiming] = useState(false)
   const [ownershipMessage, setOwnershipMessage] = useState<string | null>(null)
+  const [parentOptions, setParentOptions] = useState<OrgParentOption[]>([])
+  const [selectedParentId, setSelectedParentId] = useState('')
+  const [granting, setGranting] = useState(false)
 
   const load = useCallback(async () => {
     if (!id || !profile?.id) return
     if (clients.length === 0) await fetchClients(profile.id)
+    const orgs = await fetchMyOrganizations(profile.id)
     await Promise.all([fetchPresets(id), fetchDatasets(profile.id, profile.clinic_id)])
-    if (profile.clinic_id) void fetchClinic(profile.clinic_id)
     if (isParent) {
       const { data, error: shareError } = await fetchPatientOrgShares(id)
       if (shareError && /could not find the function|schema cache/i.test(shareError)) {
@@ -305,77 +319,86 @@ export function ClientConfigurePage() {
         setShares(data)
       }
     }
+    if (!isParent && ownsClient) {
+      const { data } = await listOrgParentsForTransfer(id)
+      setParentOptions(data)
+    }
+    void orgs
   }, [
     id,
     profile?.id,
     profile?.clinic_id,
     clients.length,
     isParent,
+    ownsClient,
     fetchClients,
     fetchPresets,
     fetchDatasets,
-    fetchClinic,
+    fetchMyOrganizations,
     fetchPatientOrgShares,
+    listOrgParentsForTransfer,
   ])
 
   useEffect(() => {
     void load()
   }, [load])
 
-  const activeShareClinicId = client?.clinic_id ?? profile?.clinic_id ?? null
-  const activeShare =
-    shares.find((s) => s.clinic_id === activeShareClinicId) ??
-    (activeShareClinicId && clinic?.id === activeShareClinicId
-      ? {
-          patient_id: id,
-          clinic_id: activeShareClinicId,
-          share_scope: 'all' as ShareScope,
-          clinic_name: clinic.name,
-        }
-      : null)
+  const shareTargets = useMemo(() => {
+    // Orgs the parent belongs to — share rows may or may not exist yet
+    return organizations.map((org) => {
+      const existing = shares.find((s) => s.clinic_id === org.id)
+      return {
+        clinic_id: org.id,
+        clinic_name: org.name,
+        share_scope: (existing?.share_scope ?? null) as ShareScope | null,
+      }
+    })
+  }, [organizations, shares])
 
-  const onShareChange = async (scope: ShareScope) => {
-    if (!activeShareClinicId || !ownsClient) return
+  const onShareChange = async (clinicId: string, scope: ShareScope, clinicName?: string) => {
+    if (!ownsClient) return
     setSavingShare(true)
     setError(null)
-    const { error: shareError } = await setPatientOrgShare(id, activeShareClinicId, scope)
+    const { error: shareError } = await setPatientOrgShare(id, clinicId, scope)
     setSavingShare(false)
     if (shareError) {
       setError(shareError)
       return
     }
     setShares((prev) => {
-      const rest = prev.filter((s) => s.clinic_id !== activeShareClinicId)
+      const rest = prev.filter((s) => s.clinic_id !== clinicId)
       return [
         ...rest,
         {
           patient_id: id,
-          clinic_id: activeShareClinicId,
+          clinic_id: clinicId,
           share_scope: scope,
-          clinic_name: clinic?.name ?? activeShare?.clinic_name,
+          clinic_name: clinicName,
         },
       ]
     })
   }
 
-  const onClaim = async () => {
-    if (!canClaim) return
+  const onGrant = async () => {
+    if (!canGrant || !selectedParentId) return
+    const parent = parentOptions.find((p) => p.id === selectedParentId)
     if (
       !window.confirm(
-        `Take ownership of ${client?.name ?? 'this child'}? You will become the lasting home for their play history. The organization can still see what you allow under Sharing.`,
+        `Transfer ${client?.name ?? 'this child'} to ${parent?.name ?? 'this parent'}? They become the lasting home for play history. Your organization keeps access under Sharing.`,
       )
     ) {
       return
     }
-    setClaiming(true)
+    setGranting(true)
     setOwnershipMessage(null)
-    const { error: claimError } = await claimPatientOwnership(id)
-    setClaiming(false)
-    if (claimError) {
-      setError(claimError)
+    const { error: grantError } = await grantPatientOwnership(id, selectedParentId)
+    setGranting(false)
+    if (grantError) {
+      setError(grantError)
       return
     }
-    setOwnershipMessage('You now own this child’s account history.')
+    setOwnershipMessage(`Ownership moved to ${parent?.name ?? 'the parent'}.`)
+    setSelectedParentId('')
     void load()
   }
 
@@ -419,9 +442,28 @@ export function ClientConfigurePage() {
   const ownsAsClinic = !isParent && !!client?.handler_id && client.handler_id === profile?.id
   const filedRole = (role: Preset['created_by_role']) =>
     ownsAsClinic && role === 'parent' ? 'clinic' : role
+
   const myPresets = presets.filter((p) => filedRole(p.created_by_role) === myRole)
   const otherPresets = presets.filter((p) => filedRole(p.created_by_role) !== myRole)
-  const otherLabel = isParent ? 'Clinic presets' : 'Home presets'
+
+  const groupedOther = useMemo(() => {
+    const map = new Map<string, { label: string; presets: Preset[] }>()
+    for (const preset of otherPresets) {
+      const key = presetGroupKey(preset)
+      const existing = map.get(key)
+      if (existing) existing.presets.push(preset)
+      else map.set(key, { label: presetGroupLabel(preset), presets: [preset] })
+    }
+    return [...map.values()]
+  }, [otherPresets])
+
+  const mySectionTitle = isParent
+    ? 'Home presets'
+    : organizations.find((o) => o.is_primary)?.name
+      ? `${organizations.find((o) => o.is_primary)!.name} presets`
+      : organizations[0]?.name
+        ? `${organizations[0].name} presets`
+        : 'Organization presets'
 
   if (mode === 'create' || mode === 'edit') {
     return (
@@ -431,7 +473,7 @@ export function ClientConfigurePage() {
         </button>
         <h1 className="page-title">
           {mode === 'create'
-            ? `New ${isParent ? 'Home' : 'Clinic'} Preset`
+            ? `New ${isParent ? 'Home' : 'Organization'} Preset`
             : `Edit: ${editingPreset?.name}`}
         </h1>
         <div className="field">
@@ -441,7 +483,7 @@ export function ClientConfigurePage() {
             className="text-input"
             value={presetName}
             onChange={(e) => setPresetName(e.target.value)}
-            placeholder={isParent ? 'e.g. Home — Easy' : 'e.g. Clinic session'}
+            placeholder={isParent ? 'e.g. Home — Easy' : 'e.g. Morning session'}
             maxLength={60}
           />
         </div>
@@ -464,65 +506,122 @@ export function ClientConfigurePage() {
       </h1>
       <p className="page-hint">
         {isParent
-          ? 'Home presets are the program you run at home. Clinic presets come from the organization. Play uses the one marked Active.'
-          : "Clinic presets are this organization's program. Home presets belong to the parent. Play uses the one marked Active."}
+          ? 'Home presets are yours. Each organization has its own preset section by name. Play uses the one marked Active. New children stay home-only until you share them.'
+          : 'Your organization’s presets sit under its name. Home presets belong to the parent. Play uses the one marked Active.'}
       </p>
 
-      {canClaim && (
-        <div className="card" style={{ marginBottom: '1rem', borderColor: 'var(--warning)' }}>
-          <h2 style={{ marginTop: 0, fontSize: '1.05rem' }}>Take ownership</h2>
+      {canGrant && (
+        <div className="card" style={{ marginBottom: '1rem' }}>
+          <h2 style={{ marginTop: 0, fontSize: '1.05rem' }}>Transfer ownership to a parent</h2>
           <p className="muted">
-            The clinic added this child first. When you have a parent account, you should own their
-            history. Tap below to move ownership to you — play history is kept.
+            Parents cannot claim a child themselves. When the parent has joined this organization,
+            transfer ownership here. Play history stays; they become the lasting home account.
           </p>
-          <button className="btn" type="button" disabled={claiming} onClick={() => void onClaim()}>
-            {claiming ? 'Taking ownership…' : 'Take ownership'}
-          </button>
+          {parentOptions.length === 0 ? (
+            <p className="muted">
+              No parent accounts in your organization yet. Ask the parent to join with the invite
+              code first.
+            </p>
+          ) : (
+            <div className="field">
+              <label htmlFor="grant-parent">Parent</label>
+              <select
+                id="grant-parent"
+                className="text-input"
+                value={selectedParentId}
+                onChange={(e) => setSelectedParentId(e.target.value)}
+              >
+                <option value="">Choose a parent…</option>
+                {parentOptions.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                className="btn"
+                type="button"
+                style={{ marginTop: '0.75rem' }}
+                disabled={!selectedParentId || granting}
+                onClick={() => void onGrant()}
+              >
+                {granting ? 'Transferring…' : 'Transfer ownership'}
+              </button>
+            </div>
+          )}
         </div>
       )}
 
       {ownershipMessage && <p className="muted">{ownershipMessage}</p>}
 
-      {isParent && ownsClient && activeShareClinicId && shareReady && (
+      {isParent && ownsClient && shareReady && (
         <div className="card" style={{ marginBottom: '1rem' }}>
-          <h2 style={{ marginTop: 0, fontSize: '1.05rem' }}>Sharing with organization</h2>
+          <h2 style={{ marginTop: 0, fontSize: '1.05rem' }}>Sharing with organizations</h2>
           <p className="muted">
-            You choose what{' '}
-            <strong>{activeShare?.clinic_name ?? clinic?.name ?? 'this organization'}</strong> can
-            see. (You can only be in one org at a time for now.)
+            This child starts <strong>home only</strong>. Join school, clinic, or tutor orgs, then
+            choose what each one can see. You can belong to more than one organization.
           </p>
-          <div className="share-options" role="group" aria-label="What the organization can see">
-            {SHARE_OPTIONS.map((opt) => (
-              <label key={opt.value} className={`share-option ${activeShare?.share_scope === opt.value ? 'on' : ''}`}>
-                <input
-                  type="checkbox"
-                  checked={activeShare?.share_scope === opt.value}
-                  disabled={savingShare}
-                  onChange={() => void onShareChange(opt.value)}
-                />
-                <span>
-                  <strong>{opt.label}</strong>
-                  <br />
-                  <span className="muted">{opt.hint}</span>
-                </span>
-              </label>
-            ))}
-          </div>
+          {shareTargets.length === 0 ? (
+            <p className="muted">
+              You are not in an organization yet. Open Organization, join with an invite code, then
+              come back to share this child.
+            </p>
+          ) : (
+            shareTargets.map((target) => (
+              <div key={target.clinic_id} style={{ marginBottom: '1rem' }}>
+                <h3 style={{ fontSize: '0.95rem', marginBottom: '0.35rem' }}>
+                  {target.clinic_name}
+                  {!target.share_scope && (
+                    <span className="muted" style={{ fontWeight: 500 }}>
+                      {' '}
+                      · not shared yet (home only for this org)
+                    </span>
+                  )}
+                </h3>
+                <div
+                  className="share-options"
+                  role="group"
+                  aria-label={`What ${target.clinic_name} can see`}
+                >
+                  {SHARE_OPTIONS.map((opt) => (
+                    <label
+                      key={opt.value}
+                      className={`share-option ${target.share_scope === opt.value ? 'on' : ''}`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={target.share_scope === opt.value}
+                        disabled={savingShare}
+                        onChange={() =>
+                          void onShareChange(target.clinic_id, opt.value, target.clinic_name)
+                        }
+                      />
+                      <span>
+                        <strong>{opt.label}</strong>
+                        <br />
+                        <span className="muted">{opt.hint}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ))
+          )}
           {savingShare && <p className="muted">Saving…</p>}
         </div>
       )}
 
       {isParent && ownsClient && !shareReady && (
         <p className="muted" style={{ marginBottom: '1rem' }}>
-          Sharing controls need a one-time database update on Supabase (migration 023). Ask Brock to
-          run it, then refresh.
+          Sharing controls need a database update on Supabase (migrations 023 and 025). Ask Brock to
+          run them, then refresh.
         </p>
       )}
 
+      {error && <p className="error-text">{error}</p>}
+
       <div className="toolbar">
-        <h2 style={{ margin: 0, fontSize: '1rem' }}>
-          {isParent ? 'Home presets' : 'Clinic presets'}
-        </h2>
+        <h2 style={{ margin: 0, fontSize: '1rem' }}>{mySectionTitle}</h2>
         <button className="btn" type="button" onClick={openCreate}>
           + New
         </button>
@@ -554,10 +653,10 @@ export function ClientConfigurePage() {
         ))
       )}
 
-      {otherPresets.length > 0 && (
-        <>
-          <h2 style={{ fontSize: '1rem', marginTop: '1.5rem' }}>{otherLabel}</h2>
-          {otherPresets.map((preset) => (
+      {groupedOther.map((group) => (
+        <div key={group.label}>
+          <h2 style={{ fontSize: '1rem', marginTop: '1.5rem' }}>{group.label}</h2>
+          {group.presets.map((preset) => (
             <PresetCard
               key={preset.id}
               preset={preset}
@@ -568,8 +667,8 @@ export function ClientConfigurePage() {
               }}
             />
           ))}
-        </>
-      )}
+        </div>
+      ))}
     </div>
   )
 }

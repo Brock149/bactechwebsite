@@ -162,6 +162,8 @@ export interface Clinic {
   code: string
   owner_id: string
   created_at: string
+  joined_at?: string
+  is_primary?: boolean
 }
 
 export type ShareScope = 'all' | 'org_only' | 'none'
@@ -175,11 +177,20 @@ export interface PatientOrgShare {
   updated_at?: string
 }
 
+export interface OrgParentOption {
+  id: string
+  name: string
+  user_id: string
+  role: string
+}
+
 export interface Preset {
   id: string
   name: string
   config: ClientSettings
   created_by_role: 'parent' | 'clinic'
+  clinic_id?: string | null
+  clinic_name?: string | null
   is_active: boolean
   created_at: string
   updated_at: string
@@ -214,6 +225,7 @@ interface AdminState {
   selectedDataset: Dataset | null
   datasetCards: Card[]
   clinic: Clinic | null
+  organizations: Clinic[]
   presets: Preset[]
   loadingClients: boolean
   loadingSessions: boolean
@@ -238,6 +250,7 @@ interface AdminState {
   selectDataset: (dataset: Dataset) => void
   fetchDatasetCards: (datasetId: string) => Promise<void>
   fetchClinic: (clinicId: string) => Promise<void>
+  fetchMyOrganizations: (profileId: string) => Promise<Clinic[]>
   fetchPresets: (clientProfileId: string) => Promise<void>
   createPreset: (
     clientProfileId: string,
@@ -262,10 +275,17 @@ interface AdminState {
     clinicId: string,
     scope: ShareScope,
   ) => Promise<{ error: string | null }>
-  claimPatientOwnership: (
+  grantPatientOwnership: (
     patientId: string,
+    newParentProfileId: string,
   ) => Promise<{ data: ClientProfile | null; error: string | null }>
-  leaveOrganization: (profileId: string) => Promise<{ error: string | null }>
+  listOrgParentsForTransfer: (
+    patientId: string,
+  ) => Promise<{ data: OrgParentOption[]; error: string | null }>
+  leaveOrganization: (
+    profileId: string,
+    clinicId?: string | null,
+  ) => Promise<{ error: string | null }>
 }
 
 export const useAdminStore = create<AdminState>((set) => ({
@@ -282,6 +302,7 @@ export const useAdminStore = create<AdminState>((set) => ({
   selectedDataset: null,
   datasetCards: [],
   clinic: null,
+  organizations: [],
   presets: [],
   loadingClients: false,
   loadingSessions: false,
@@ -447,6 +468,36 @@ export const useAdminStore = create<AdminState>((set) => ({
     if (data) set({ clinic: data as Clinic })
   },
 
+  fetchMyOrganizations: async (profileId) => {
+    const { data, error } = await supabase.rpc('list_my_organizations', {
+      p_profile_id: profileId,
+    })
+    if (error) {
+      // Older DB without 025 — fall back to single clinic_id stamp
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('clinic_id')
+        .eq('id', profileId)
+        .single()
+      if (!profile?.clinic_id) {
+        set({ organizations: [], clinic: null })
+        return []
+      }
+      const { data: clinic } = await supabase
+        .from('clinics')
+        .select('*')
+        .eq('id', profile.clinic_id)
+        .single()
+      const list = clinic ? [{ ...(clinic as Clinic), is_primary: true }] : []
+      set({ organizations: list, clinic: list[0] ?? null })
+      return list
+    }
+    const list = (Array.isArray(data) ? data : []) as Clinic[]
+    const primary = list.find((o) => o.is_primary) ?? list[0] ?? null
+    set({ organizations: list, clinic: primary })
+    return list
+  },
+
   fetchPresets: async (clientProfileId) => {
     set({ loadingPresets: true })
     try {
@@ -528,27 +579,38 @@ export const useAdminStore = create<AdminState>((set) => ({
     return { error: error?.message ?? null }
   },
 
-  claimPatientOwnership: async (patientId) => {
-    const { data, error } = await supabase.rpc('claim_patient_ownership', {
+  grantPatientOwnership: async (patientId, newParentProfileId) => {
+    const { data, error } = await supabase.rpc('grant_patient_ownership', {
       p_patient_id: patientId,
+      p_new_parent_id: newParentProfileId,
     })
     if (!error && data) {
-      const claimed = data as ClientProfile
+      const granted = data as ClientProfile
       set((state) => ({
-        clients: state.clients.map((c) => (c.id === patientId ? { ...c, ...claimed } : c)),
+        clients: state.clients.map((c) => (c.id === patientId ? { ...c, ...granted } : c)),
         selectedClient:
           state.selectedClient?.id === patientId
-            ? { ...state.selectedClient, ...claimed }
+            ? { ...state.selectedClient, ...granted }
             : state.selectedClient,
       }))
     }
     return { data: (data as ClientProfile) ?? null, error: error?.message ?? null }
   },
 
-  leaveOrganization: async (profileId) => {
-    const { error } = await supabase.rpc('leave_organization', {
-      p_profile_id: profileId,
+  listOrgParentsForTransfer: async (patientId) => {
+    const { data, error } = await supabase.rpc('list_org_parents_for_transfer', {
+      p_patient_id: patientId,
     })
+    if (error) return { data: [], error: error.message }
+    return { data: (Array.isArray(data) ? data : []) as OrgParentOption[], error: null }
+  },
+
+  leaveOrganization: async (profileId, clinicId = null) => {
+    const args: { p_profile_id: string; p_clinic_id?: string } = {
+      p_profile_id: profileId,
+    }
+    if (clinicId) args.p_clinic_id = clinicId
+    const { error } = await supabase.rpc('leave_organization', args)
     if (error) {
       // Older databases may not have the RPC yet — fall back to clearing this profile only
       const { error: fallbackError } = await supabase
@@ -556,10 +618,11 @@ export const useAdminStore = create<AdminState>((set) => ({
         .update({ clinic_id: null })
         .eq('id', profileId)
       if (fallbackError) return { error: error.message }
-      set({ clinic: null })
+      set({ clinic: null, organizations: [] })
       return { error: null }
     }
-    set({ clinic: null })
+    const remaining = await useAdminStore.getState().fetchMyOrganizations(profileId)
+    if (remaining.length === 0) set({ clinic: null })
     return { error: null }
   },
 }))
