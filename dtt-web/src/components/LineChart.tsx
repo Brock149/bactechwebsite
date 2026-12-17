@@ -13,6 +13,8 @@ export interface ChartSeries {
   points: ChartPoint[]
   color: string
   dashed?: boolean
+  /** Optional legend label (used by Reports overlays). */
+  label?: string
 }
 
 export function LineChart({

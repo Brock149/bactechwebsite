@@ -118,6 +118,8 @@ export interface MessyBreakdown {
   avg_accuracy: number
   avg_correct_ms: number | null
   avg_streak: number
+  /** Optional label when exporting Normal / Messy / Shuffle rows. */
+  conditionLabel?: string
 }
 
 export interface Dataset {

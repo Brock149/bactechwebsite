@@ -39,6 +39,9 @@ export interface ReportPdfInput {
   messyBreakdown: MessyBreakdown[]
   cards: CardAccuracyItem[]
   recovery?: AttemptRecovery | null
+  /** Active View mode label (Normal / Messy / Shuffle). */
+  viewModeLabel?: string | null
+  overlayModeLabel?: string | null
 }
 
 /** Same HTML shape as Expo `utils/reportPdf.ts`, with print-ready polish for web. */
@@ -51,10 +54,10 @@ export function buildReportHtml(input: ReportPdfInput): string {
     )
     .join('')
   const messy = input.messyBreakdown
-    .map(
-      (row) =>
-        `<tr><td>${row.messy ? 'Messy' : 'Normal'}</td><td>${esc(row.sessions)}</td><td>${esc(row.avg_accuracy)}%</td><td>${esc(ms(row.avg_correct_ms))}</td></tr>`,
-    )
+    .map((row) => {
+      const label = row.conditionLabel ?? (row.messy ? 'Messy' : 'Normal')
+      return `<tr><td>${esc(label)}</td><td>${esc(row.sessions)}</td><td>${esc(row.avg_accuracy)}%</td><td>${esc(ms(row.avg_correct_ms))}</td></tr>`
+    })
     .join('')
   const cards = input.cards
     .slice(0, 15)
@@ -141,7 +144,7 @@ export function buildReportHtml(input: ReportPdfInput): string {
     <p><strong>Period:</strong> Last ${esc(input.days)} days</p>
     <p><strong>Generated:</strong> ${esc(input.generatedAt)}</p>
   </div>
-  <p class="note">Accuracy is first-try correct divided by finished cards. Summary excludes messy and shuffle sessions. Second/third attempt correct are % of first-try misses.</p>
+  <p class="note">Accuracy is first-try correct divided by finished cards. Summary follows View mode${input.viewModeLabel ? ` (${esc(input.viewModeLabel)})` : ''}${input.overlayModeLabel ? `; charts can overlay ${esc(input.overlayModeLabel)}` : ''}. Second/third attempt correct are % of first-try misses.</p>
 
   <h2>1. Summary</h2>
   <table>
