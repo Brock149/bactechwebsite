@@ -53,18 +53,23 @@ export function OrganizationPage() {
 
   const loadMembers = useCallback(async (clinicId: string) => {
     setLoadingMembers(true)
-    const { data, error: membersError } = await supabase
+    // Parents: only load adult members — never query patient rows for the org roster
+    let query = supabase
       .from('profiles')
       .select('id, name, role, user_id')
       .eq('clinic_id', clinicId)
       .order('name')
+    if (profile?.role === 'parent') {
+      query = query.in('role', ['parent', 'therapist'])
+    }
+    const { data, error: membersError } = await query
     if (membersError) {
       setMembers([])
     } else {
       setMembers((data ?? []) as OrgMember[])
     }
     setLoadingMembers(false)
-  }, [])
+  }, [profile?.role])
 
   const refreshOrgs = useCallback(async () => {
     if (!profile?.id) return
@@ -223,8 +228,12 @@ export function OrganizationPage() {
     void refreshOrgs()
   }
 
+  const isParent = profile?.role === 'parent'
   const adminMembers = members.filter((m) => m.role === 'therapist' || m.role === 'parent')
-  const patientMembers = members.filter((m) => m.role === 'patient')
+  // HIPAA: parents must never see other families' kids on the org roster
+  const patientMembers = isParent
+    ? []
+    : members.filter((m) => m.role === 'patient')
   const hasOrgs = organizations.length > 0
 
   return (
