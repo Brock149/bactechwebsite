@@ -87,7 +87,10 @@ export function DatasetsPage() {
       <div className="toolbar">
         <div>
           <h1 className="page-title">Datasets</h1>
-          <p className="page-hint">Card sets used in therapy sessions.</p>
+          <p className="page-hint">
+            Organization card libraries (photos/labels). Shared across clients in the org. Each
+            client’s presets pick which dataset to play — presets are not datasets.
+          </p>
         </div>
         <button className="btn" type="button" onClick={() => setModalOpen(true)}>
           + New dataset

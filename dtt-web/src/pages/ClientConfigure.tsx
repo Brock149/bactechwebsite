@@ -178,8 +178,11 @@ function SettingsForm({
 
       <div className="card" style={{ marginBottom: '1rem' }}>
         <label className="muted" style={{ fontWeight: 700, fontSize: '0.75rem' }}>
-          DATASET
+          CARD SET (ORG DATASET)
         </label>
+        <p className="muted">
+          Datasets are organization card libraries. This preset only picks which set to play.
+        </p>
         <button
           type="button"
           className={`dataset-option ${settings.dataset_id === null ? 'on' : ''}`}
@@ -250,14 +253,25 @@ function SettingsForm({
   )
 }
 
-function presetGroupKey(preset: Preset): string {
-  if (preset.created_by_role === 'parent') return 'home'
-  return preset.clinic_id ?? `unnamed:${preset.clinic_name ?? 'org'}`
+function isHomePreset(preset: Preset): boolean {
+  return preset.created_by_role === 'parent'
 }
 
-function presetGroupLabel(preset: Preset): string {
-  if (preset.created_by_role === 'parent') return 'Home presets'
-  return preset.clinic_name?.trim() || 'Organization presets'
+function presetGroupKey(preset: Preset): string {
+  if (isHomePreset(preset)) return 'home'
+  if (preset.clinic_id) return `org:${preset.clinic_id}`
+  const name = preset.clinic_name?.trim()
+  return name ? `org-name:${name}` : 'org:unknown'
+}
+
+function presetGroupLabel(
+  preset: Preset,
+  organizations: { id: string; name: string }[],
+): string {
+  if (isHomePreset(preset)) return 'Home presets'
+  const fromMembership = organizations.find((o) => o.id === preset.clinic_id)
+  const name = fromMembership?.name?.trim() || preset.clinic_name?.trim()
+  return name ? `${name} presets` : 'Organization presets'
 }
 
 export function ClientConfigurePage() {
@@ -284,7 +298,6 @@ export function ClientConfigurePage() {
   } = useAdminStore()
 
   const isParent = profile?.role === 'parent'
-  const myRole: 'parent' | 'clinic' = isParent ? 'parent' : 'clinic'
   const client = clients.find((c) => c.id === id)
   const ownsClient = !!client && client.handler_id === profile?.id
   const canGrant =
@@ -439,31 +452,48 @@ export function ClientConfigurePage() {
     else setMode('list')
   }
 
-  const ownsAsClinic = !isParent && !!client?.handler_id && client.handler_id === profile?.id
-  const filedRole = (role: Preset['created_by_role']) =>
-    ownsAsClinic && role === 'parent' ? 'clinic' : role
-
-  const myPresets = presets.filter((p) => filedRole(p.created_by_role) === myRole)
-  const otherPresets = presets.filter((p) => filedRole(p.created_by_role) !== myRole)
-
-  const groupedOther = useMemo(() => {
-    const map = new Map<string, { label: string; presets: Preset[] }>()
-    for (const preset of otherPresets) {
-      const key = presetGroupKey(preset)
-      const existing = map.get(key)
-      if (existing) existing.presets.push(preset)
-      else map.set(key, { label: presetGroupLabel(preset), presets: [preset] })
-    }
-    return [...map.values()]
-  }, [otherPresets])
+  const primaryOrg =
+    organizations.find((o) => o.is_primary) ?? organizations[0] ?? null
+  const mySectionKey = isParent
+    ? 'home'
+    : primaryOrg?.id
+      ? `org:${primaryOrg.id}`
+      : profile?.clinic_id
+        ? `org:${profile.clinic_id}`
+        : null
 
   const mySectionTitle = isParent
     ? 'Home presets'
-    : organizations.find((o) => o.is_primary)?.name
-      ? `${organizations.find((o) => o.is_primary)!.name} presets`
-      : organizations[0]?.name
-        ? `${organizations[0].name} presets`
-        : 'Organization presets'
+    : primaryOrg?.name
+      ? `${primaryOrg.name} presets`
+      : 'Organization presets'
+
+  const myPresets = useMemo(() => {
+    if (!mySectionKey) {
+      // Clinic with no org yet: never claim home or foreign presets as ours
+      return []
+    }
+    return presets.filter((p) => presetGroupKey(p) === mySectionKey)
+  }, [presets, mySectionKey])
+
+  const groupedOther = useMemo(() => {
+    const map = new Map<string, { label: string; presets: Preset[] }>()
+    for (const preset of presets) {
+      const key = presetGroupKey(preset)
+      if (mySectionKey && key === mySectionKey) continue
+      const existing = map.get(key)
+      if (existing) existing.presets.push(preset)
+      else map.set(key, { label: presetGroupLabel(preset, organizations), presets: [preset] })
+    }
+    // Home first, then org sections A–Z by label
+    return [...map.entries()]
+      .sort(([keyA, a], [keyB, b]) => {
+        if (keyA === 'home') return -1
+        if (keyB === 'home') return 1
+        return a.label.localeCompare(b.label)
+      })
+      .map(([, group]) => group)
+  }, [presets, mySectionKey, organizations])
 
   if (mode === 'create' || mode === 'edit') {
     return (
@@ -506,8 +536,8 @@ export function ClientConfigurePage() {
       </h1>
       <p className="page-hint">
         {isParent
-          ? 'Home presets are yours. Each organization has its own preset section by name. Play uses the one marked Active. New children stay home-only until you share them.'
-          : 'Your organization’s presets sit under its name. Home presets belong to the parent. Play uses the one marked Active.'}
+          ? 'Presets are this child’s game configs. Home presets are yours; each organization keeps its own section by name. Datasets (card photos) live on the org, not here. Play uses the Active preset. New children stay home-only until you share them.'
+          : 'Presets are per-client game configs under each owner’s section. Home presets stay with the parent — they are never mixed into your clinic list. Datasets are org-scoped card libraries; presets only pick which set to play. Play uses the Active preset.'}
       </p>
 
       {canGrant && (
