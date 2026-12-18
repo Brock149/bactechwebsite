@@ -58,7 +58,7 @@ export function RegisterPage() {
           <div className="role-grid">
             {(
               [
-                ['therapist', 'Therapist / BCBA', 'Manage clients at a clinic or school'],
+                ['therapist', 'Therapist / BCBA (ABA)', 'Manage clients at a clinic or school'],
                 ['parent', 'Parent / Guardian', 'Manage children at home'],
               ] as const
             ).map(([value, title, desc]) => (

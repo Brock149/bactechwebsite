@@ -8,6 +8,7 @@ import { LoginPage } from './pages/Login'
 import { OrganizationPage } from './pages/Organization'
 import { RegisterPage } from './pages/Register'
 import { ReportsPage } from './pages/Reports'
+import { SetupOrganizationPage } from './pages/SetupOrganization'
 import { SetupProfilePage } from './pages/SetupProfile'
 
 export default function App() {
@@ -18,6 +19,7 @@ export default function App() {
           <Route path="/auth/login" element={<LoginPage />} />
           <Route path="/auth/register" element={<RegisterPage />} />
           <Route path="/setup-profile" element={<SetupProfilePage />} />
+          <Route path="/setup-organization" element={<SetupOrganizationPage />} />
           <Route element={<Layout />}>
             <Route index element={<Navigate to="/clients" replace />} />
             <Route path="/clients" element={<ClientsPage />} />

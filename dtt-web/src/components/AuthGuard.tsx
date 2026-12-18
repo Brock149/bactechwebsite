@@ -5,7 +5,7 @@ import { useAuthStore } from '../stores/authStore'
 
 export function AuthGuard() {
   const location = useLocation()
-  const { initialized, session, profile, initialize } = useAuthStore()
+  const { initialized, session, profile, needsOrgSetup, initialize } = useAuthStore()
 
   useEffect(() => {
     void initialize()
@@ -41,6 +41,7 @@ export function AuthGuard() {
   const path = location.pathname
   const inAuth = path.startsWith('/auth')
   const inSetup = path.startsWith('/setup-profile')
+  const inOrgSetup = path.startsWith('/setup-organization')
 
   if (!session) {
     if (!inAuth) return <Navigate to="/auth/login" replace />
@@ -52,7 +53,13 @@ export function AuthGuard() {
     return <Outlet />
   }
 
-  if (inAuth || inSetup) {
+  // Therapists must create or join an org before Clients / Add first client.
+  if (needsOrgSetup) {
+    if (!inOrgSetup) return <Navigate to="/setup-organization" replace />
+    return <Outlet />
+  }
+
+  if (inAuth || inSetup || inOrgSetup) {
     return <Navigate to="/clients" replace />
   }
 

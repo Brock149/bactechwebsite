@@ -136,6 +136,7 @@ export function OrganizationPage() {
     // 025 create_clinic already links membership + clinic_id; keep legacy update as safety
     await supabase.from('profiles').update({ clinic_id: data.id }).eq('id', profile.id)
     await fetchProfile(user.id)
+    await useAuthStore.getState().refreshOrgGate()
     setClinicName('')
     setCreating(false)
     setSelectedOrgId(data.id)
@@ -159,6 +160,7 @@ export function OrganizationPage() {
       return
     }
     if (user) await fetchProfile(user.id)
+    await useAuthStore.getState().refreshOrgGate()
     setJoiningCode('')
     setJoining(false)
     setSelectedOrgId(foundClinic.id)
@@ -251,6 +253,7 @@ export function OrganizationPage() {
       return
     }
     if (user) await fetchProfile(user.id)
+    await useAuthStore.getState().refreshOrgGate()
     setMessage(
       `Left ${org.name}. Play history stayed on your account. The organization was not deleted.`,
     )
