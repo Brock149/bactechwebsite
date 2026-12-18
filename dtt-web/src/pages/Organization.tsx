@@ -21,6 +21,42 @@ function randomInviteCode(length = 6): string {
   return code
 }
 
+/** One row per profile id (query / merge can otherwise list the same person twice). */
+function uniqueMembersByProfileId(list: OrgMember[]): OrgMember[] {
+  const seen = new Set<string>()
+  const out: OrgMember[] = []
+  for (const m of list) {
+    if (!m.id || seen.has(m.id)) continue
+    seen.add(m.id)
+    out.push(m)
+  }
+  return out
+}
+
+/**
+ * Admins: also one row per login. Same auth user can have two profile rows
+ * (e.g. signup created therapist twice) → UI showed Owner + Owner · You.
+ */
+function uniqueAdminMembers(
+  list: OrgMember[],
+  preferProfileId: string | null | undefined,
+): OrgMember[] {
+  const byId = uniqueMembersByProfileId(list)
+  const byUser = new Map<string, OrgMember>()
+  for (const m of byId) {
+    const existing = byUser.get(m.user_id)
+    if (!existing) {
+      byUser.set(m.user_id, m)
+      continue
+    }
+    // Prefer the profile this session is using, so the · You badge lands once.
+    if (preferProfileId && m.id === preferProfileId) {
+      byUser.set(m.user_id, m)
+    }
+  }
+  return Array.from(byUser.values()).sort((a, b) => a.name.localeCompare(b.name))
+}
+
 export function OrganizationPage() {
   const { profile, fetchProfile, user, signOut } = useAuthStore()
   const { clinic, organizations, fetchClinic, fetchMyOrganizations } = useAdminStore()
@@ -52,9 +88,12 @@ export function OrganizationPage() {
     ? 'You (this account)'
     : (ownerMember?.name ?? 'Another account owns this org')
 
-  const adminMembers = members.filter((m) => m.role === 'therapist' || m.role === 'parent')
-  // Sole owner = this account owns the org and no other adult can take over
-  const otherAdults = adminMembers.filter((m) => m.id !== profile?.id)
+  const adminMembers = uniqueAdminMembers(
+    members.filter((m) => m.role === 'therapist' || m.role === 'parent'),
+    profile?.id,
+  )
+  // Sole owner = this account owns the org and no other adult login can take over
+  const otherAdults = adminMembers.filter((m) => m.user_id !== user?.id)
   const isSoleOwner = isOwner && otherAdults.length === 0
 
   const loadMembers = useCallback(async (clinicId: string) => {
@@ -72,7 +111,7 @@ export function OrganizationPage() {
     if (membersError) {
       setMembers([])
     } else {
-      setMembers((data ?? []) as OrgMember[])
+      setMembers(uniqueMembersByProfileId((data ?? []) as OrgMember[]))
     }
     setLoadingMembers(false)
   }, [profile?.role])
@@ -264,7 +303,8 @@ export function OrganizationPage() {
   // HIPAA: parents must never see other families' kids on the org roster
   const patientMembers = isParent
     ? []
-    : members.filter((m) => m.role === 'patient')
+    : uniqueMembersByProfileId(members.filter((m) => m.role === 'patient'))
+  const uniqueMemberCount = adminMembers.length + patientMembers.length
   const hasOrgs = organizations.length > 0
 
   return (
@@ -465,13 +505,13 @@ export function OrganizationPage() {
             <h3 className="member-heading" style={{ marginTop: '1.25rem' }}>
               Members{' '}
               <span style={{ fontWeight: 500 }}>
-                ({members.length}
+                ({uniqueMemberCount}
                 {loadingMembers ? '…' : ''})
               </span>
             </h3>
-            {loadingMembers && members.length === 0 ? (
+            {loadingMembers && uniqueMemberCount === 0 ? (
               <p className="muted">Loading members…</p>
-            ) : members.length === 0 ? (
+            ) : uniqueMemberCount === 0 ? (
               <p className="muted">No profiles linked to this organization yet.</p>
             ) : (
               <>
