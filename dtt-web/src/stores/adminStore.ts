@@ -153,6 +153,8 @@ export interface ClientSettings {
   cards_left_after_incorrect: number
   step_down_on_repeat_miss?: boolean
   infinite_goal: number
+  /** First-try corrects that fill the Party meter / open the gift. Default 10. */
+  corrects_to_gift: number
   preset_label: string | null
 }
 
@@ -208,6 +210,7 @@ export const DEFAULT_CLIENT_SETTINGS: ClientSettings = {
   cards_left_after_incorrect: 1,
   step_down_on_repeat_miss: true,
   infinite_goal: 10,
+  corrects_to_gift: 10,
   preset_label: null,
 }
 

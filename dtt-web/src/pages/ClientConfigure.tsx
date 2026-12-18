@@ -34,6 +34,7 @@ const SHARE_OPTIONS: { value: ShareScope; label: string; hint: string }[] = [
 const PAIR_OPTIONS = [2, 3, 4, 5, 6, 8, 10] as const
 const CARDS_LEFT_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const
 const INFINITE_GOALS = [5, 10, 15, 20, 25, 30] as const
+const CORRECTS_TO_GIFT = [3, 5, 8, 10, 15, 20] as const
 
 type Mode = 'list' | 'create' | 'edit'
 
@@ -140,6 +141,28 @@ function SettingsForm({
           </div>
         </div>
       )}
+
+      <div className="card" style={{ marginBottom: '1rem' }}>
+        <label className="muted" style={{ fontWeight: 700, fontSize: '0.75rem' }}>
+          CORRECTS BEFORE GIFT
+        </label>
+        <p className="muted">
+          How many first-try correct answers fill the Party meter and open the gift box (fills one
+          Pal silhouette). Default is 10.
+        </p>
+        <div className="chips">
+          {CORRECTS_TO_GIFT.map((n) => (
+            <button
+              key={n}
+              type="button"
+              className={`chip ${(settings.corrects_to_gift ?? 10) === n ? 'on' : ''}`}
+              onClick={() => onChange('corrects_to_gift', n)}
+            >
+              {n}
+            </button>
+          ))}
+        </div>
+      </div>
 
       <div className="card" style={{ marginBottom: '1rem' }}>
         <label className="muted" style={{ fontWeight: 700, fontSize: '0.75rem' }}>
@@ -727,6 +750,7 @@ function PresetCard({
           </strong>
           <div className="muted">
             {cfg.game_mode === 'infinite' ? '∞ Infinite' : '▶ Standard'} · {cfg.num_pairs} pairs
+            {' · '}gift @{cfg.corrects_to_gift ?? 10}
             {cfg.messy ? ' · Messy' : ''}
             {cfg.shuffle ? ' · Shuffle' : ''}
             {cfg.dataset_id ? ' · Custom set' : ''}
