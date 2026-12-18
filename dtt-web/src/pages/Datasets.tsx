@@ -160,6 +160,8 @@ export function DatasetsPage() {
 export function DatasetDetailPage() {
   const { id = '' } = useParams()
   const fileRef = useRef<HTMLInputElement>(null)
+  const replaceFileRef = useRef<HTMLInputElement>(null)
+  const replaceCardIdRef = useRef<string | null>(null)
   const { datasets, selectDataset, fetchDatasets } = useAdminStore()
   const profile = useAuthStore((s) => s.profile)
   const dataset = datasets.find((d) => d.id === id)
@@ -167,6 +169,7 @@ export function DatasetDetailPage() {
   const [cards, setCards] = useState<CardItem[]>([])
   const [loading, setLoading] = useState(true)
   const [uploading, setUploading] = useState(false)
+  const [replacingCardId, setReplacingCardId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -241,6 +244,48 @@ export function DatasetDetailPage() {
     }
   }
 
+  const replaceCardPhoto = async (cardId: string, file: File | null) => {
+    if (!file || !cardId || dataset?.is_builtin) return
+    setReplacingCardId(cardId)
+    setError(null)
+    try {
+      const blob = await prepareCardImage(file)
+      const storagePath = `${cardId}.jpg`
+      const { error: uploadError } = await supabase.storage
+        .from('card-images')
+        .upload(storagePath, blob, { contentType: 'image/jpeg', upsert: true })
+      if (uploadError) throw new Error(uploadError.message)
+      const { error: updateError } = await supabase.rpc('update_card_image', {
+        p_id: cardId,
+        p_image_path: storagePath,
+      })
+      if (updateError) throw new Error(updateError.message)
+      const bust = `?t=${Date.now()}`
+      setCards((prev) =>
+        prev.map((c) =>
+          c.id === cardId
+            ? {
+                ...c,
+                image_path: storagePath,
+                public_url: `${cardPublicUrl(storagePath) ?? ''}${bust}`,
+              }
+            : c,
+        ),
+      )
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setReplacingCardId(null)
+      replaceCardIdRef.current = null
+      if (replaceFileRef.current) replaceFileRef.current.value = ''
+    }
+  }
+
+  const startReplacePhoto = (cardId: string) => {
+    replaceCardIdRef.current = cardId
+    replaceFileRef.current?.click()
+  }
+
   const updateLabel = async (cardId: string, label: string) => {
     setCards((prev) => prev.map((c) => (c.id === cardId ? { ...c, label } : c)))
     try {
@@ -277,7 +322,7 @@ export function DatasetDetailPage() {
           <p className="page-hint">
             {readOnly
               ? 'Built-in dataset (read-only).'
-              : 'Tap a label to edit · use Delete on a card to remove it.'}
+              : 'Edit labels, change a photo, or delete a card.'}
           </p>
         </div>
         <span className="muted">
@@ -315,13 +360,23 @@ export function DatasetDetailPage() {
                     onBlur={() => void updateLabel(card.id, card.label)}
                     placeholder="Label"
                   />
-                  <button
-                    className="btn-link danger-link"
-                    type="button"
-                    onClick={() => void deleteCard(card)}
-                  >
-                    Delete
-                  </button>
+                  <div className="dataset-card-actions">
+                    <button
+                      className="btn-link"
+                      type="button"
+                      disabled={replacingCardId === card.id || uploading}
+                      onClick={() => startReplacePhoto(card.id)}
+                    >
+                      {replacingCardId === card.id ? 'Updating…' : 'Change photo'}
+                    </button>
+                    <button
+                      className="btn-link danger-link"
+                      type="button"
+                      onClick={() => void deleteCard(card)}
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </>
               )}
             </div>
@@ -331,7 +386,7 @@ export function DatasetDetailPage() {
             <button
               type="button"
               className="dataset-card-add"
-              disabled={uploading}
+              disabled={uploading || !!replacingCardId}
               onClick={() => fileRef.current?.click()}
             >
               {uploading ? 'Uploading…' : '+ Add photo'}
@@ -346,6 +401,17 @@ export function DatasetDetailPage() {
         accept="image/*"
         hidden
         onChange={(e) => void pickAndUpload(e.target.files?.[0] ?? null)}
+      />
+      <input
+        ref={replaceFileRef}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={(e) => {
+          const cardId = replaceCardIdRef.current
+          const file = e.target.files?.[0] ?? null
+          if (cardId) void replaceCardPhoto(cardId, file)
+        }}
       />
     </div>
   )
